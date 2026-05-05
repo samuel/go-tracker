@@ -82,6 +82,10 @@ type channel struct {
 	finePortaDownMemory int // last non-zero E2x amount
 	loopStart           int // per-channel pattern loop start row (E6x)
 	loopCount           int // per-channel pattern loop count (E6x)
+
+	// Sinc interpolation state
+	sincCoeffs    [sincTaps]float32 // anti-aliasing FIR for downsampling, recomputed on delta change
+	sincLastDelta float64           // sampleDelta used to build sincCoeffs
 }
 
 type LoggerFunc func(string, ...any)
@@ -823,6 +827,37 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 					samp = dsp.Hermite4p3oF32(ch.instrument.Sample, float32(ch.sampleOffset))
 				case Optimal:
 					samp = dsp.Optimal2x6p5oF32(ch.instrument.Sample, float32(ch.sampleOffset))
+				case Sinc:
+					n := int(ch.sampleOffset)
+					frac := ch.sampleOffset - float64(n)
+					base := n - (sincHalf - 1)
+					if ch.effectiveSampleDelta <= 1 {
+						// Upsampling: polyphase table gives exact sub-sample phase.
+						phase := int(frac * float64(sincPhases))
+						if phase < 0 {
+							phase = 0
+						} else if phase >= sincPhases {
+							phase = sincPhases - 1
+						}
+						coeffs := &sincTable[phase]
+						for k := range sincTaps {
+							if i := base + k; i >= 0 && i < len(ch.instrument.Sample) {
+								samp += ch.instrument.Sample[i] * coeffs[k]
+							}
+						}
+					} else {
+						// Downsampling: anti-aliased FIR, recomputed lazily on delta change.
+						if ch.sampleDelta != ch.sincLastDelta {
+							ch.updateSincCoeffs(ch.sampleDelta)
+						}
+						// Round to nearest integer for symmetric filter centre.
+						base = int(ch.sampleOffset+0.5) - (sincHalf - 1)
+						for k := range sincTaps {
+							if i := base + k; i >= 0 && i < len(ch.instrument.Sample) {
+								samp += ch.instrument.Sample[i] * ch.sincCoeffs[k]
+							}
+						}
+					}
 				}
 
 				// Apply volume (with additive tremolo offset) and panning.
@@ -888,6 +923,19 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	}
 
 	return len(samplesOut[0]), nil
+}
+
+// updateSincCoeffs recomputes the per-channel anti-aliasing FIR for downsampling.
+// fc is scaled by sincCutoff/delta so the cutoff tracks the decimation ratio.
+// Uses a fixed phase (alpha=0) — the constant phase error is inaudible.
+func (ch *channel) updateSincCoeffs(delta float64) {
+	fc := sincCutoff / delta
+	halfLen := float64(sincTaps-1) / 2.0
+	for k := range sincTaps {
+		t := float64(k) - float64(sincHalf-1)
+		ch.sincCoeffs[k] = float32(windowedSincVal(t, fc, sincBeta, halfLen))
+	}
+	ch.sincLastDelta = delta
 }
 
 func (ch *channel) setInstrument(inst *Instrument) {

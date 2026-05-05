@@ -14,7 +14,7 @@ import (
 )
 
 var (
-	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal)")
+	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, max 2 (default 1)")
 	flagStart         = flag.Int("start", 0, "Pattern at which to start playback")

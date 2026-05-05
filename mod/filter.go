@@ -1,18 +1,21 @@
 package mod
 
+import "math"
+
 /*
 FIR filter designed with
- http://t-filter.engineerjs.com/
 
-* 0 Hz - Fs/(25/6) Hz
-  gain = 2
-  desired ripple = 3 dB
-  actual ripple = 2.354869129719124 dB
+		http://t-filter.engineerjs.com/
 
-* Fs/4 Hz - Fs/2 Hz
-  gain = 0
-  desired attenuation = -98 dB
-  actual attenuation = -98.04843739317276 dB
+	  - 0 Hz - Fs/(25/6) Hz
+	    gain = 2
+	    desired ripple = 3 dB
+	    actual ripple = 2.354869129719124 dB
+
+	  - Fs/4 Hz - Fs/2 Hz
+	    gain = 0
+	    desired attenuation = -98 dB
+	    actual attenuation = -98.04843739317276 dB
 */
 var lowPassFilterQuarterCoeff = []float64{
 	-0.0007100652951112282,
@@ -616,17 +619,50 @@ var lowPassFilterEighthCoeff = []float64{
 	-0.00007266334864968899,
 }
 
-// func init() {
-// 	unityFilter(lowPassFilterQuarterCoeff)
-// 	unityFilter(lowPassFilterEighthCoeff)
-// }
+// sincTable is the polyphase windowed-sinc interpolation table.
+// Indexed [phase][tap]: phase selects the sub-sample fractional offset
+// (phase 0 = alpha 0, phase P-1 = alpha ~1), tap is the FIR coefficient.
+var sincTable [sincPhases][sincTaps]float32
 
-// func unityFilter(f []float64) {
-// 	sum := 0.0
-// 	for _, v := range f {
-// 		sum += v
-// 	}
-// 	for i, v := range f {
-// 		f[i] = v / sum
-// 	}
-// }
+func init() {
+	halfLen := float64(sincTaps-1) / 2.0
+	for p := range sincPhases {
+		alpha := float64(p) / float64(sincPhases)
+		for k := range sincTaps {
+			t := float64(k) - float64(sincHalf-1) - alpha
+			sincTable[p][k] = float32(windowedSincVal(t, sincCutoff, sincBeta, halfLen))
+		}
+	}
+}
+
+// windowedSincVal returns the Kaiser-windowed sinc value for tap offset t,
+// normalised cutoff fc, window shape beta, and half-length halfLen.
+func windowedSincVal(t, fc, beta, halfLen float64) float64 {
+	if math.Abs(t) >= halfLen {
+		return 0
+	}
+	return sincFunc(2*fc*t) * kaiserWindow(t, beta, halfLen)
+}
+
+func sincFunc(x float64) float64 {
+	if x == 0 {
+		return 1
+	}
+	return math.Sin(math.Pi*x) / (math.Pi * x)
+}
+
+func kaiserWindow(t, beta, halfLen float64) float64 {
+	r := t / halfLen
+	return bessel0(beta*math.Sqrt(1-r*r)) / bessel0(beta)
+}
+
+// bessel0 computes the zeroth-order modified Bessel function of the first kind I0(x).
+func bessel0(x float64) float64 {
+	sum := 1.0
+	term := 1.0
+	for k := 1; k <= 25; k++ {
+		term *= x / 2.0 / float64(k)
+		sum += term * term
+	}
+	return sum
+}

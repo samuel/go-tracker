@@ -12,6 +12,15 @@ const (
 	Linear
 	Hermite
 	Optimal
+	Sinc
+)
+
+const (
+	sincTaps   = 16 // FIR taps per polyphase phase
+	sincHalf   = sincTaps / 2
+	sincPhases = 512   // number of polyphase sub-sample phases
+	sincBeta   = 6.0   // Kaiser window shape parameter (~80 dB stopband)
+	sincCutoff = 0.454 // normalised cutoff (1.0 = Nyquist)
 )
 
 var (
@@ -20,6 +29,7 @@ var (
 		"linear":   Linear,
 		"hermite":  Hermite,
 		"optimal":  Optimal,
+		"sinc":     Sinc,
 	}
 )
 
