@@ -212,6 +212,9 @@ func (player *Player) tickEffects() error {
 			}
 			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 			ch.effectiveSampleDelta = ch.sampleDelta
+		} else if player.ptCompatibility && ch.arpeggioCounter > 0 {
+			// PT 2.1a Quirk: Sticky pitch if no arpeggio on this row and no new note/effect.
+			// This is already handled by not resetting ch.period here.
 		}
 		if ch.volumeSlide != 0 {
 			ch.volume += ch.volumeSlide
@@ -372,6 +375,29 @@ func (player *Player) Tick() error {
 				ch.noteDelayTicks = 0
 			}
 
+			// PT 2.1a reset: ptSampleOffset is reset on every new instrument.
+			// Research indicates it persists if the instrument number is the same (or omitted).
+			if note.Instrument != 0 && note.Instrument-1 != ch.instrumentIndex {
+				ch.ptSampleOffset = 0
+			}
+
+			// PT 2.1a quirk: handle sample offset (9xx) before note trigger.
+			if note.EffectCmd == fxSetSampleOffset {
+				if note.EffectData != 0 {
+					upsample := 1
+					if player.mod != nil && player.mod.Upsampling > 1 {
+						upsample = player.mod.Upsampling
+					}
+					ch.sampleOffsetMemory = float64(int(note.EffectData<<8) * upsample)
+				}
+				if player.ptCompatibility {
+					ch.ptSampleOffset += ch.sampleOffsetMemory
+				} else {
+					ch.ptSampleOffset = ch.sampleOffsetMemory
+				}
+				ch.sampleOffset = ch.ptSampleOffset
+			}
+
 			if note.EffectCmd != fxExtendedEffects || note.EffectData&0xf0 != 0xD0 {
 				player.playNote(ch, note)
 			}
@@ -383,14 +409,13 @@ func (player *Player) Tick() error {
 				ch.origPeriod = note.Period
 				ch.sampleDelta = player.periodToSampleDelta(ch.instrument, note.Period, ch.finetune)
 				ch.effectiveSampleDelta = ch.sampleDelta
-				if player.ptCompatibility {
-					ch.sampleOffset = ch.ptSampleOffset // TODO: is this right?
-				} else {
-					ch.sampleOffset = 0
-				}
+				ch.sampleOffset = ch.ptSampleOffset
 				if ch.instrument != nil {
 					ch.sampleEnd = float64(ch.instrument.Length)
 				}
+			} else if note.Period == 0 && note.Instrument != 0 {
+				// Instrument trigger without note
+				ch.sampleOffset = ch.ptSampleOffset
 			}
 
 			switch note.EffectCmd {
@@ -509,15 +534,12 @@ func (player *Player) Tick() error {
 				// ticks that occur per line is  set with effect $F, the set  speed command.
 				// Since the slide  rate depends on  the speed,  be careful  if you set  are
 				// composing a MOD when you change the speed.  An example of this effect is:
-
 				// Slide to note C-2, xxxxyyyy = 2, playing at speed 3.
-
 				// At the beginning  of the  line the current  frequency for  the sample  is
 				// altered to  be 2  notes closer  to  C-2.   At the  first  tick, the  same
 				// alteration occurs, changing the period to form a note even closer to C-2.
 				// The same occurs for  each tick after that.   This effect continues  until
 				// another effect is started or the specified frequency is reached.
-
 				// If a slide rate is not  specified (xxxxyyyy is zero) then the  last slide
 				// rate used on the channel is used again.
 				if note.Period != 0 {
@@ -605,29 +627,18 @@ func (player *Player) Tick() error {
 				//
 				// xxxxyyyy = panning position. (0=Most left, 255=most right.)
 				ch.panning = (int(note.EffectData) * 2) - panningRange
-			case fxSetSampleOffset: // Play sample at offset
+			case fxSetSampleOffset: // Play sample at offset (already handled above)
 				// This effect allows you to start a sample from a specified position rather
 				// than the normal beginning position. If value is zero then use value from
 				// previous instance of this effect (or maybe ignore it?)
-				if note.EffectData != 0 {
-					ch.sampleOffsetMemory = float64(int(note.EffectData<<8) * player.mod.Upsampling)
-				}
-				if player.ptCompatibility {
-					// ProTracker accumulates repeated 9xx offsets (PT bug compatibility).
-					ch.ptSampleOffset += ch.sampleOffsetMemory
-				} else {
-					ch.ptSampleOffset = ch.sampleOffsetMemory
-				}
-				ch.prevSampleOffset = ch.ptSampleOffset
-				ch.sampleOffset = ch.ptSampleOffset
 			case fxPositionJump:
 				// This effect xxxxyyyy parameter specifies a position in the  pattern table
 				// that playback should jump  to after this line.   Legal values are  in the
 				// range of the number of patters that  are supposed to be in the  song (see
 				// section 2.3).  Values outside this range should be ignored.
-				pattern := int(note.EffectData)
+
+				pattern := note.EffectData
 				if pattern <= 127 {
-					// TODO: What to do if value is past end of patterns? For now this will just stop playback.
 					player.patternJump = pattern
 					player.patternBreak = 0
 					player.row = 0
@@ -647,7 +658,7 @@ func (player *Player) Tick() error {
 				switch note.EffectData >> 4 {
 				default:
 					log.Printf("Unhandled extended effect %X", note.EffectData>>4)
-				case 0: // Ignore: Set filter on/off
+				case 0: // Set filter on/off
 					// This sets a hardware sound filter to ON (if yyyy is 0) or OFF (if xxxx is
 					// nonzero).  If your sound device  has built-in filters, you  should ignore
 					// this effect command.  This effect is primarily used on Amiga 500 and 2000
@@ -750,7 +761,7 @@ func (player *Player) Tick() error {
 					ch.panning = (p * 2) - panningRange
 				case 0x9: // Retrigger Note
 					// This effect retriggers (plays) the current note every x ticks.
-					ch.retriggerNote = int(note.EffectData & 0xf)
+					ch.retriggerNote = note.EffectData & 0xf
 				case 0xA: // Fine volume slide up
 					ch.volume += note.EffectData & 0xf
 					if ch.volume > 64 {
@@ -951,7 +962,6 @@ func (ch *channel) setInstrument(inst *Instrument) {
 func (player *Player) playNote(ch *channel, note Note) {
 	hasTonePortamento := note.EffectCmd == fxTonePortamento || note.EffectCmd == fxTonePortamentoVolumeSlide
 	if note.Instrument != 0 {
-		ch.ptSampleOffset = 0
 		if (note.Period == 0 || (hasTonePortamento && note.Period != 0)) && ch.playing {
 			ch.nextInstrument = player.mod.Instruments[note.Instrument-1]
 			ch.volume = ch.nextInstrument.Volume

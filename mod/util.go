@@ -213,7 +213,7 @@ func ptFinetuneRowIndex(finetune int) int {
 // most closely matches the given Amiga period, or -1 if the period is clearly
 // outside the ProTracker 3-octave range.
 func ptNoteIndexForPeriod(period int) int {
-	if period < 100 || period > 920 {
+	if period < 50 || period > 1200 {
 		return -1
 	}
 	best, bestDiff := 0, 1<<30
