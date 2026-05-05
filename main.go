@@ -175,11 +175,7 @@ func main() {
 	//nolint:errcheck
 	defer portaudio.Terminate()
 
-	engine := &Engine{
-		done:    make(chan error),
-		source:  player,
-		errChan: make(chan error, 1),
-	}
+	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
 		log.Fatal(err)
 	}
