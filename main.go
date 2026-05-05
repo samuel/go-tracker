@@ -86,6 +86,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	//nolint:errcheck // reading only, don't care about the error
 	defer file.Close()
 
 	modSong, err := mod.DecodeMod(file, *flagOversample)
@@ -117,6 +118,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("Failed to create file '%s': %s", *flagOutPath, err)
 		}
+		//nolint:errcheck // this is a duplicate close, there's one after the writes -- this handles early exit
 		defer f.Close()
 
 		w, err := wave.NewWriter(f, wave.SampleTypePCM, 2, outputSampleRate, 16)
@@ -160,6 +162,9 @@ func main() {
 			} else if err != nil {
 				log.Fatal(err)
 			}
+		}
+		if err := f.Close(); err != nil {
+			log.Fatal(err)
 		}
 		return
 	}

@@ -252,10 +252,10 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	return mod, nil
 }
 
-func (inst *Instrument) SampleRate() int {
+func (inst *Instrument) SampleRate(finetune int) int {
 	sr := DefaultModSamplerate
-	if inst.Finetune != 0 {
-		sr = int(float64(sr) * math.Pow(2, float64(inst.Finetune)/(12*8)))
+	if finetune != 0 {
+		sr = int(float64(sr) * math.Pow(2, float64(finetune)/(12*8)))
 	}
 	if inst.Upsampling > 1 {
 		sr *= inst.Upsampling

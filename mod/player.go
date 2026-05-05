@@ -28,7 +28,7 @@ const (
 const (
 	DefaultSpeed         = 6
 	DefaultBPM           = 125
-	DefaultModSamplerate = NTSCSampleRate
+	DefaultModSamplerate = PALSampleRate
 	NTSCSampleRate       = 8363
 	PALSampleRate        = 8287
 )
@@ -66,10 +66,14 @@ type channel struct {
 	vibratoAmplitude float64
 	vibratoPhase     float64
 	vibratoRate      float64
+	tremoloAmplitude float64
+	tremoloPhase     float64
+	tremoloRate      float64
 	// retriggerNote if not zero then retriggers the note every retriggerNote ticks
 	retriggerNote    int
 	prevSampleOffset float64
 	ptSampleOffset   float64
+	finetune         int
 }
 
 type LoggerFunc func(string, ...interface{})
@@ -130,8 +134,12 @@ func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Pl
 			panning: defaultPan,
 		})
 	}
-	player.channels[0].panning = -defaultPan
-	player.channels[3].panning = -defaultPan
+	if mod.ChannelCount >= 1 {
+		player.channels[0].panning = -defaultPan
+	}
+	if mod.ChannelCount >= 4 {
+		player.channels[3].panning = -defaultPan
+	}
 	if mod.ChannelCount >= 6 {
 		player.channels[4].panning = -defaultPan
 	}
@@ -141,13 +149,13 @@ func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Pl
 	return player, nil // player.Tick()
 }
 
-func (player *Player) periodToSampleDelta(inst *Instrument, period int) float64 {
+func (player *Player) periodToSampleDelta(inst *Instrument, period int, finetune int) float64 {
 	if period == 0 {
 		return 0
 	}
 	sr := DefaultModSamplerate
 	if inst != nil {
-		sr = inst.SampleRate()
+		sr = inst.SampleRate(finetune)
 	}
 	return (float64(sr) * float64(middleC) / float64(player.outputSampleRate)) / float64(period)
 }
@@ -171,17 +179,15 @@ func (player *Player) tickEffects() error {
 	for _, ch := range player.channels {
 		if ch.arpeggioPeriodOne != 0 || ch.arpeggioPeriodTwo != 0 {
 			ch.arpeggioCounter++
-			if ch.arpeggioCounter > 1 {
-				switch ch.arpeggioCounter % 3 {
-				case 0:
-					ch.period = ch.origPeriod
-				case 1:
-					ch.period = ch.arpeggioPeriodOne
-				case 2:
-					ch.period = ch.arpeggioPeriodTwo
-				}
-				ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period)
+			switch ch.arpeggioCounter % 3 {
+			case 0:
+				ch.period = ch.origPeriod
+			case 1:
+				ch.period = ch.arpeggioPeriodOne
+			case 2:
+				ch.period = ch.arpeggioPeriodTwo
 			}
+			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 		}
 		if ch.volumeSlide != 0 {
 			ch.volume += ch.volumeSlide
@@ -199,7 +205,7 @@ func (player *Player) tickEffects() error {
 			if ch.period < 113 {
 				ch.period = 113
 			}
-			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period)
+			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 		}
 		if ch.slideBy != 0 && ch.slideToPeriod != 0 {
 			if ch.slideToPeriod > ch.period {
@@ -213,7 +219,7 @@ func (player *Player) tickEffects() error {
 					ch.period = ch.slideToPeriod
 				}
 			}
-			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period)
+			ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 		}
 		if ch.retriggerNote != 0 && player.tick%ch.retriggerNote == 0 {
 			// TODO: is this enough?
@@ -321,7 +327,7 @@ func (player *Player) Tick() error {
 			if note.Period != 0 && note.EffectCmd != fxTonePortamento {
 				ch.period = note.Period
 				ch.origPeriod = note.Period
-				ch.sampleDelta = player.periodToSampleDelta(ch.instrument, note.Period)
+				ch.sampleDelta = player.periodToSampleDelta(ch.instrument, note.Period, ch.finetune)
 				if player.ptCompatibility {
 					ch.sampleOffset = ch.ptSampleOffset // TODO: is this right?
 				} else {
@@ -517,8 +523,17 @@ func (player *Player) Tick() error {
 				//
 				// The usage of this effect is similar to that of effect 4:Vibrato.
 
-				// TODO
-				log.Print("Tremolo effect not implemented")
+				// depth
+				amp := note.EffectData & 0xf
+				if amp != 0 {
+					ch.tremoloAmplitude = float64(amp) / 16.0
+				}
+
+				// speed
+				cyclesPerRow := note.EffectData >> 4 // (cycles * ticks)/64 cycles per row
+				if cyclesPerRow != 0 {
+					ch.tremoloRate = float64(cyclesPerRow) / (float64(player.samplesPerTick*player.speed) * math.Pi * 2.0)
+				}
 			case fxSetPanningPosition:
 				// Command 8: Set FINE Panning.
 				// Even if the AMIGA PROTracker does not support it, this effect is used
@@ -526,9 +541,7 @@ func (player *Player) Tick() error {
 				// tines. Here it is:
 				//
 				// xxxxyyyy = panning position. (0=Most left, 255=most right.)
-
-				// TODO
-				log.Print("Set panning position effect not implemented")
+				ch.panning = (int(note.EffectData) * 2) - panningRange
 			case fxSetSampleOffset: // Play sample at offset
 				// This effect allows you to start a sample from a specified position rather
 				// than the normal beginning position. If value is zero then use value from
@@ -630,8 +643,9 @@ func (player *Player) Tick() error {
 					if finetune > 7 {
 						finetune -= 16
 					}
+					ch.finetune = finetune
 					if ch.instrument != nil {
-						ch.instrument.Finetune = finetune
+						ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 					}
 				case 6: // Pattern Loop
 					n := note.EffectData & 0xf
@@ -651,12 +665,14 @@ func (player *Player) Tick() error {
 				case 7: // Set Tremolo WaveForm
 					log.Print("Set Tremolo WaveForm not implemented")
 				case 8: // Set panning
-					// if (mod->panflag) {
-					// 	if (nib<=8) nib<<=4;
-					// 	else nib*=17;
-					// 	a->main.panning=mod->panning[channel]=nib;
-					// }
-					log.Print("Extended set panning not implemented ")
+					nib := int(note.EffectData & 0xf)
+					var p int
+					if nib <= 8 {
+						p = nib << 4
+					} else {
+						p = nib * 17
+					}
+					ch.panning = (p * 2) - panningRange
 				case 0x9: // Retrigger Note
 					// This effect retriggers (plays) the current note every x ticks.
 					ch.retriggerNote = int(note.EffectData & 0xf)
@@ -767,12 +783,25 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 
 				// Apply volume and panning
 
-				samp = samp * float32(ch.volume) / 64.0
+				vol := float32(ch.volume)
+				if ch.tremoloAmplitude > 0 {
+					ch.tremoloPhase += ch.tremoloRate
+					if ch.tremoloPhase >= math.Pi*2 {
+						ch.tremoloPhase -= math.Pi * 2
+					}
+					vol += vol * float32(ch.tremoloAmplitude*math.Sin(ch.tremoloPhase))
+					if vol < 0 {
+						vol = 0
+					} else if vol > 64 {
+						vol = 64
+					}
+				}
+
+				samp = samp * vol / 64.0
 				outLeft += samp * float32(2*panningRange-(ch.panning+panningRange)) / float32(2*panningRange)
 				outRight += samp * float32(ch.panning+panningRange) / float32(2*panningRange)
 
-				// delta := ch.sampleDelta
-				delta := player.periodToSampleDelta(ch.instrument, ch.period)
+				delta := ch.sampleDelta
 
 				// Apply vibrato is on for the channel
 
@@ -796,7 +825,7 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 								// // ch.sampleIndex = TODO
 								// ch.instrument = ch.nextInstrument
 								// // ch.sampleDelta = player.periodToSampleDelta / float64(ch.period) // +ch.instrument.Finetune)
-								// ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period)
+								// ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 								// ch.sampleOffset = 0.0
 								// ch.sampleEnd = float64(ch.instrument.Length)
 								// TODO: set volume?
@@ -811,7 +840,7 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 								// // ch.sampleIndex = TODO
 								// ch.instrument = ch.nextInstrument
 								// // ch.sampleDelta = player.periodToSampleDelta / float64(ch.period) // +ch.instrument.Finetune)
-								// ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period)
+								// ch.sampleDelta = player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 								// ch.sampleOffset = 0.0
 								// ch.sampleEnd = float64(ch.instrument.Length)
 								// TODO: set volume?
@@ -848,18 +877,21 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 
 func (ch *channel) setInstrument(inst *Instrument) {
 	ch.instrument = inst
-	ch.sampleDelta = ch.player.periodToSampleDelta(ch.instrument, ch.period)
+	ch.finetune = inst.Finetune
+	ch.sampleDelta = ch.player.periodToSampleDelta(ch.instrument, ch.period, ch.finetune)
 	ch.sampleOffset = 0.0
 	ch.sampleEnd = float64(ch.instrument.Length)
 	ch.volume = ch.instrument.Volume
 }
 
 func (player *Player) playNote(ch *channel, note Note) {
+	hasTonePortamento := note.EffectCmd == fxTonePortamento || note.EffectCmd == fxTonePortamentoVolumeSlide
 	if note.Instrument != 0 {
 		ch.ptSampleOffset = 0
-		if note.Period == 0 && ch.playing {
+		if (note.Period == 0 || (hasTonePortamento && note.Period != 0)) && ch.playing {
 			ch.nextInstrument = player.mod.Instruments[note.Instrument-1]
 			ch.volume = ch.nextInstrument.Volume
+			ch.finetune = ch.nextInstrument.Finetune
 		} else {
 			ch.instrumentIndex = note.Instrument - 1
 			ch.setInstrument(player.mod.Instruments[note.Instrument-1])
@@ -875,9 +907,13 @@ func (player *Player) playNote(ch *channel, note Note) {
 	if note.EffectCmd != fxVibrato && note.EffectCmd != fxVibratoVolumeslide {
 		ch.vibratoAmplitude = 0.0
 	}
+	if note.EffectCmd != fxTremolo {
+		ch.tremoloAmplitude = 0.0
+	}
 	ch.slide = 0
 	ch.retriggerNote = 0
 	ch.vibratoPhase = 0.0 // TODO: resetting this depends on the vibrato settings
+	ch.tremoloPhase = 0.0
 }
 
 func (player *Player) wrapNote(note int) int {
