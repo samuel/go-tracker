@@ -17,6 +17,7 @@ var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, max 2 (default 1)")
+	flagPan           = flag.Int("pan", 128, "Default pan position (0 to 256)")
 	flagStart         = flag.Int("start", 0, "Pattern at which to start playback")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
@@ -29,57 +30,6 @@ func main() {
 	if !ok {
 		log.Fatalf("Unknown interpolation: %s\n", *flagInterpolation)
 	}
-
-	// box := tview.NewBox().SetBorder(true).SetTitle("Hello, world!")
-	// if err := tview.NewApplication().SetRoot(box, true).Run(); err != nil {
-	// 	panic(err)
-	// }
-
-	// app := tview.NewApplication()
-	// table := tview.NewTable().
-	// 	SetBorders(true)
-	// lorem := strings.Split("Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat, sed diam voluptua. At vero eos et accusam et justo duo dolores et ea rebum. Stet clita kasd gubergren, no sea takimata sanctus est Lorem ipsum dolor sit amet. Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat, sed diam voluptua. At vero eos et accusam et justo duo dolores et ea rebum. Stet clita kasd gubergren, no sea takimata sanctus est Lorem ipsum dolor sit amet.", " ")
-	// cols, rows := 10, 40
-	// word := 0
-	// for r := 0; r < rows; r++ {
-	// 	for c := 0; c < cols; c++ {
-	// 		color := tcell.ColorWhite
-	// 		if c < 1 || r < 1 {
-	// 			color = tcell.ColorYellow
-	// 		}
-	// 		table.SetCell(r, c,
-	// 			tview.NewTableCell(lorem[word]).
-	// 				SetTextColor(color).
-	// 				SetAlign(tview.AlignCenter))
-	// 		word = (word + 1) % len(lorem)
-	// 	}
-	// }
-	// table.Select(0, 0).SetFixed(1, 1).SetDoneFunc(func(key tcell.Key) {
-	// 	if key == tcell.KeyEscape {
-	// 		app.Stop()
-	// 	}
-	// 	if key == tcell.KeyEnter {
-	// 		table.SetSelectable(true, true)
-	// 	}
-	// }).SetSelectedFunc(func(row int, column int) {
-	// 	table.GetCell(row, column).SetTextColor(tcell.ColorRed)
-	// 	table.SetSelectable(false, false)
-	// })
-	// if err := app.SetRoot(table, true).SetFocus(table).Run(); err != nil {
-	// 	panic(err)
-	// }
-
-	// 	file, err := os.Open("2nd_pm.s3m")
-	// 	if err != nil {
-	// 		log.Fatal(err)
-	// 	}
-	// 	defer file.Close()
-
-	// 	if err = gomod.LoadS3M(file); err != nil {
-	// 		log.Fatal(err)
-	// 	}
-
-	// GSLINGER - unsupported effects
 
 	file, err := os.Open(flag.Arg(0))
 	if err != nil {
@@ -98,7 +48,14 @@ func main() {
 		fmt.Printf("%2d %-25s %-8d\n", i, inst.Name, inst.Finetune)
 	}
 
-	player, err := mod.NewPlayer(modSong, outputSampleRate, interp)
+	playerOpt := &mod.PlayerOptions{
+		DefaultPan:    *flagPan,
+		Interpolation: interp,
+	}
+	// if *flagOutPath != "" {
+	// 	playerOpt.NoGainLimit = true
+	// }
+	player, err := mod.NewPlayer(modSong, outputSampleRate, playerOpt)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -162,9 +119,10 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		if err := f.Close(); err != nil {
-			log.Fatal(err)
-		}
+		// The file is closed by the wave writer (TODO: it shouldn't)
+		// if err := f.Close(); err != nil {
+		// 	log.Fatal(err)
+		// }
 		return
 	}
 

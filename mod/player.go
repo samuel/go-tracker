@@ -102,6 +102,7 @@ type Player struct {
 	tick              int
 	samplesPerTick    int
 	samplesToNextTick int
+	opts              PlayerOptions
 	// periodToSampleDelta float64
 	patternBreak  int
 	channels      []*channel
@@ -118,7 +119,28 @@ type Player struct {
 	amigaFilterRight   float32
 }
 
-func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Player, error) {
+type PlayerOptions struct {
+	// DefaultPan is the default panning for all channels. It should be in the range [1,256].
+	// If not set, the default is 128.
+	DefaultPan int
+	// Interpolation if not set defaults to linear.
+	Interpolation Interpolation
+	// NoGainLimit disables gain limiting. Set to true when the caller will handle out of range samples.
+	NoGainLimit bool
+}
+
+func NewPlayer(mod *Mod, outputSampleRate int, opt *PlayerOptions) (*Player, error) {
+	if opt == nil {
+		opt = &PlayerOptions{
+			DefaultPan:    256,
+			Interpolation: Linear,
+		}
+	}
+	if opt.DefaultPan == 0 {
+		opt.DefaultPan = defaultPan
+	} else {
+		opt.DefaultPan = max(0, min(256, opt.DefaultPan))
+	}
 	fc := 3270.0
 	t := math.Tan(math.Pi * fc / float64(outputSampleRate))
 	player := &Player{
@@ -130,7 +152,7 @@ func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Pl
 		pattern:            nil,
 		row:                63,
 		tick:               9999999999,
-		interpolation:      interpolation,
+		interpolation:      opt.Interpolation,
 		logf:               func(string, ...any) {},
 		ptCompatibility:    true,
 		amigaFilterEnabled: true,
@@ -146,22 +168,22 @@ func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Pl
 	for range mod.ChannelCount {
 		player.channels = append(player.channels, &channel{
 			player:  player,
-			panning: defaultPan,
+			panning: opt.DefaultPan,
 		})
 	}
 	if mod.ChannelCount >= 1 {
-		player.channels[0].panning = -defaultPan
+		player.channels[0].panning = -opt.DefaultPan
 	}
 	if mod.ChannelCount >= 4 {
-		player.channels[3].panning = -defaultPan
+		player.channels[3].panning = -opt.DefaultPan
 	}
 	if mod.ChannelCount >= 6 {
-		player.channels[4].panning = -defaultPan
+		player.channels[4].panning = -opt.DefaultPan
 	}
 	if mod.ChannelCount >= 8 {
-		player.channels[7].panning = -defaultPan
+		player.channels[7].panning = -opt.DefaultPan
 	}
-	return player, nil // player.Tick()
+	return player, nil
 }
 
 func (player *Player) periodToSampleDelta(inst *Instrument, period int, finetune int) float64 {
@@ -792,6 +814,21 @@ func (player *Player) Tick() error {
 	return nil
 }
 
+// softClip applies smooth saturation that is linear for |x| < 0.8 and
+// asymptotically approaches ±1 for large inputs, with a continuous derivative at the knee.
+func softClip(x float32) float32 {
+	const knee = float32(0.8)
+	const headroom = float32(0.2) // 1.0 - knee
+	if x > knee {
+		t := (x - knee) / headroom
+		return knee + headroom*(1.0-1.0/(1.0+t))
+	} else if x < -knee {
+		t := (-x - knee) / headroom
+		return -(knee + headroom*(1.0-1.0/(1.0+t)))
+	}
+	return x
+}
+
 func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	if len(samplesOut) != 2 {
 		return 0, fmt.Errorf("gomod: expected 2 output buffer, got %d", len(samplesOut))
@@ -799,6 +836,9 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	if player.patternIndex >= len(player.mod.PatternTable) {
 		return 0, ErrEndOfSong
 	}
+	// Mix gain normalizes assuming half the channels contribute to each side,
+	// matching the classic ProTracker hard-pan layout (ch0,ch3 left; ch1,ch2 right).
+	mixGain := float32(2.0) / float32(len(player.channels))
 	for s := range samplesOut[0] {
 		if player.samplesToNextTick <= 0 {
 			player.samplesToNextTick = player.samplesPerTick
@@ -908,15 +948,9 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 			outRight = player.amigaFilterRight
 		}
 
-		if outLeft < -1.0 {
-			outLeft = -1.0
-		} else if outLeft > 1.0 {
-			outLeft = 1.0
-		}
-		if outRight < -1.0 {
-			outRight = -1.0
-		} else if outRight > 1.0 {
-			outRight = 1.0
+		if !player.opts.NoGainLimit {
+			outLeft = softClip(outLeft * mixGain)
+			outRight = softClip(outRight * mixGain)
 		}
 		samplesOut[0][s] = outLeft
 		samplesOut[1][s] = outRight

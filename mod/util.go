@@ -8,8 +8,8 @@ import (
 type Interpolation int
 
 const (
-	ZeroHold Interpolation = iota
-	Linear
+	Linear Interpolation = iota
+	ZeroHold
 	Hermite
 	Optimal
 	Sinc

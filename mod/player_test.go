@@ -16,7 +16,7 @@ func TestArpeggioTiming(t *testing.T) {
 		},
 		Instruments: []*Instrument{{Volume: 64, Length: 100, Sample: make([]float32, 100)}},
 	}
-	p, err := NewPlayer(m, 44100, ZeroHold)
+	p, err := NewPlayer(m, 44100, &PlayerOptions{Interpolation: ZeroHold})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 		},
 		Instruments: []*Instrument{{Volume: 64, Length: 1000, Sample: make([]float32, 1000)}},
 	}
-	p, err := NewPlayer(m, 44100, ZeroHold)
+	p, err := NewPlayer(m, 44100, &PlayerOptions{Interpolation: ZeroHold})
 	if err != nil {
 		t.Fatal(err)
 	}
