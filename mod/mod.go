@@ -156,7 +156,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		return mod, fmt.Errorf("mod: nSongPositions is greater than 128: %d", nSongPositions)
 	}
 	mod.PatternTable = make([]int, nSongPositions)
-	for i := 0; i < nSongPositions; i++ {
+	for i := range nSongPositions {
 		mod.PatternTable[i] = int(buf[2+i])
 	}
 
@@ -183,7 +183,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		}
 		mod.Patterns[pattern] = make([][]Note, 64)
 		offset := 0
-		for row := 0; row < 64; row++ {
+		for row := range 64 {
 			mod.Patterns[pattern][row] = make([]Note, nChannels)
 			for channel := 0; channel < nChannels; channel++ {
 				mod.Patterns[pattern][row][channel] = Note{
@@ -219,7 +219,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			dsp.VScaleF32(temp, temp, 1.0/128.0)
 			zeroStufff32(temp[:instrument.Length], temp, upsample)
 			instrument.Sample = make([]float32, instrument.Length*upsample)
-			for i := 0; i < len(temp); i++ {
+			for i := range temp {
 				sum := 0.0
 				if upsample == 2 {
 					for k, c := range lowPassFilterQuarterCoeff {

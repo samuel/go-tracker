@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/gordonklaus/portaudio"
 	"github.com/samuel/go-wave/wave"
 	"github.com/samuel/gomod/mod"
 )
@@ -169,17 +168,10 @@ func main() {
 		return
 	}
 
-	if err := portaudio.Initialize(); err != nil {
-		log.Fatal(err)
-	}
-	//nolint:errcheck
-	defer portaudio.Terminate()
-
 	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
 		log.Fatal(err)
 	}
-	//nolint:errcheck
 	defer engine.Stop()
 
 	sigCh := make(chan os.Signal, 1)

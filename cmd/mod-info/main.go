@@ -9,7 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/samuel/gomod/mod"
@@ -160,11 +160,8 @@ func printModInfo(path string, m *mod.Mod) {
 					fx |= byte(note.EffectData) >> 4
 				}
 				var found bool
-				for _, f := range effects {
-					if f == fx {
-						found = true
-						break
-					}
+				if slices.Contains(effects, fx) {
+					found = true
 				}
 				if !found {
 					effects = append(effects, fx)
@@ -172,7 +169,7 @@ func printModInfo(path string, m *mod.Mod) {
 			}
 		}
 	}
-	sort.Slice(effects, func(i, j int) bool { return effects[i] < effects[j] })
+	slices.Sort(effects)
 	for _, fx := range effects {
 		fmt.Printf(" %02X", fx)
 	}

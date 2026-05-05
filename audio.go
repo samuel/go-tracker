@@ -1,17 +1,18 @@
 package main
 
 import (
+	"encoding/binary"
+	"io"
+	"math"
 	"sync/atomic"
 	"time"
 
-	"github.com/gordonklaus/portaudio"
+	"github.com/ebitengine/oto/v3"
 )
 
 const (
 	nChannels        = 2
 	outputSampleRate = 44100
-	// callbackFrames is the PortAudio frames-per-callback.
-	callbackFrames = 1024
 	// ringFrames is the pre-render ring buffer size in frames.
 	// ~371 ms at 44100 Hz — enough to absorb any GC pause or OS scheduling jitter.
 	// Must be a power of 2 for the fast (pos & mask) index calculation.
@@ -20,20 +21,23 @@ const (
 	renderChunk = 256
 )
 
+const ringMask = ringFrames - 1
+
 type source interface {
 	Process(samplesOut [][]float32) (int, error)
 }
 
 // Engine streams audio from a source to the default output device.
-// It decouples rendering (Option B) from the real-time audio callback so that
-// GC pauses and OS scheduling jitter cannot cause audible dropouts.
+// It decouples rendering from the oto read path so that GC pauses and
+// OS scheduling jitter cannot cause audible dropouts.
 type Engine struct {
-	done       chan error
 	stopRender chan struct{}
 	source     source
 	errChan    chan error
+	otoCtx     *oto.Context
+	player     *oto.Player
 
-	// SPSC ring buffer: the render goroutine writes, the audio callback reads.
+	// SPSC ring buffer: the render goroutine writes, the oto reader reads.
 	// Indexed by (pos & ringMask) to avoid modulo.
 	ringBuf  [nChannels][]float32
 	writePos int64 // atomic: total frames committed to the ring buffer
@@ -44,11 +48,8 @@ type Engine struct {
 	stagingBuf [nChannels][]float32
 }
 
-const ringMask = ringFrames - 1
-
 func NewEngine(src source) *Engine {
 	e := &Engine{
-		done:       make(chan error),
 		stopRender: make(chan struct{}),
 		source:     src,
 		errChan:    make(chan error, 1),
@@ -62,32 +63,50 @@ func NewEngine(src source) *Engine {
 	return e
 }
 
-// processAudio is the PortAudio real-time callback. It must not block or allocate.
-// With the ring buffer in place it is just an atomic read + slice copy (~1 µs).
-func (e *Engine) processAudio(_, out [][]float32) {
-	need := len(out[0])
-	avail := int(atomic.LoadInt64(&e.writePos) - atomic.LoadInt64(&e.readPos))
-	if avail < need {
-		// Buffer underrun: the render goroutine fell behind (e.g. first-call startup).
-		// Write silence so the callback returns cleanly.
-		for i := range out[0] {
-			out[0][i] = 0
-			out[1][i] = 0
+// Read implements io.Reader for the oto player. It produces interleaved
+// little-endian float32 samples (L, R per frame). Called from oto's internal
+// goroutine; blocks briefly when the ring buffer is drained.
+func (e *Engine) Read(p []byte) (int, error) {
+	const bytesPerFrame = nChannels * 4 // float32 = 4 bytes
+	frames := len(p) / bytesPerFrame
+	if frames == 0 {
+		return 0, nil
+	}
+
+	// Block until at least one frame is ready, then return however many are
+	// available (partial read). oto's mux loops until its buffer is full, so
+	// partial reads are fine and avoid a deadlock when the requested byte count
+	// exceeds the ring buffer capacity.
+	for {
+		avail := int(atomic.LoadInt64(&e.writePos) - atomic.LoadInt64(&e.readPos))
+		if avail > 0 {
+			if avail < frames {
+				frames = avail
+			}
+			break
 		}
-		return
+		select {
+		case <-e.stopRender:
+			return 0, io.EOF
+		default:
+			time.Sleep(time.Millisecond)
+		}
 	}
+
 	rp := int(atomic.LoadInt64(&e.readPos))
-	for i := range need {
+	for i := range frames {
 		idx := (rp + i) & ringMask
-		out[0][i] = e.ringBuf[0][idx]
-		out[1][i] = e.ringBuf[1][idx]
+		off := i * bytesPerFrame
+		binary.LittleEndian.PutUint32(p[off:], math.Float32bits(e.ringBuf[0][idx]))
+		binary.LittleEndian.PutUint32(p[off+4:], math.Float32bits(e.ringBuf[1][idx]))
 	}
-	atomic.AddInt64(&e.readPos, int64(need))
+	atomic.AddInt64(&e.readPos, int64(frames))
+	return frames * bytesPerFrame, nil
 }
 
 // runRender runs in a dedicated goroutine, continuously rendering audio into
 // the ring buffer ahead of playback. It can be freely preempted by the GC or
-// the OS scheduler without affecting the audio callback.
+// the OS scheduler without affecting the oto read path.
 func (e *Engine) runRender() {
 	staging := e.stagingBuf[:]
 	for {
@@ -98,7 +117,7 @@ func (e *Engine) runRender() {
 		}
 
 		// Back off when the ring buffer is nearly full so we don't overwrite
-		// frames the callback hasn't read yet.
+		// frames the reader hasn't consumed yet.
 		for int(atomic.LoadInt64(&e.writePos)-atomic.LoadInt64(&e.readPos)) > ringFrames-renderChunk {
 			select {
 			case <-e.stopRender:
@@ -116,8 +135,6 @@ func (e *Engine) runRender() {
 				e.ringBuf[0][idx] = staging[0][i]
 				e.ringBuf[1][idx] = staging[1][i]
 			}
-			// Publish the new frames with a release store so the callback sees
-			// all ring-buffer writes before it sees the updated writePos.
 			atomic.AddInt64(&e.writePos, int64(n))
 		}
 		if err != nil {
@@ -131,35 +148,28 @@ func (e *Engine) runRender() {
 }
 
 func (e *Engine) Start() error {
-	stream, err := portaudio.OpenDefaultStream(0, nChannels, outputSampleRate, callbackFrames, e.processAudio)
+	op := &oto.NewContextOptions{
+		SampleRate:   outputSampleRate,
+		ChannelCount: nChannels,
+		Format:       oto.FormatFloat32LE,
+	}
+	ctx, ready, err := oto.NewContext(op)
 	if err != nil {
 		return err
 	}
-	errc := make(chan error)
-	go func() {
-		err = stream.Start()
-		errc <- err
-		if err != nil {
-			return
-		}
-		go e.runRender()
-		<-e.done
-		close(e.stopRender)
-		err = stream.Stop()
-		if err == nil {
-			err = stream.Close()
-		}
-		e.done <- err
-	}()
-	return <-errc
+	<-ready
+	e.otoCtx = ctx
+	e.player = ctx.NewPlayer(e)
+	go e.runRender()
+	e.player.Play()
+	return nil
 }
 
-func (e *Engine) Stop() error {
-	if e.done == nil {
-		return nil
+func (e *Engine) Stop() {
+	if e.player == nil {
+		return
 	}
-	e.done <- nil
-	err := <-e.done
-	e.done = nil
-	return err
+	close(e.stopRender)
+	e.player.Pause()
+	e.player = nil
 }

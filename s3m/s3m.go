@@ -43,7 +43,7 @@ func LoadS3M(rd io.Reader) error {
 	fmt.Printf("%04x\n", insNum)
 	fmt.Printf("%04x\n", patNum)
 
-	for i := 0; i < ordNum; i++ {
+	for range ordNum {
 		if _, err := io.ReadFull(rd, buf[:1]); err != nil {
 			return err
 		}

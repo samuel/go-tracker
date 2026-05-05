@@ -83,7 +83,7 @@ type channel struct {
 	loopCount           int // per-channel pattern loop count (E6x)
 }
 
-type LoggerFunc func(string, ...interface{})
+type LoggerFunc func(string, ...any)
 
 type Player struct {
 	mod               *Mod
@@ -121,7 +121,7 @@ func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Pl
 		row:              63,
 		tick:             9999999999,
 		interpolation:    interpolation,
-		logf:             func(string, ...interface{}) {},
+		logf:             func(string, ...any) {},
 		ptCompatibility:  true,
 	}
 	if err := player.SetSpeed(DefaultSpeed); err != nil {
@@ -249,10 +249,7 @@ func (player *Player) tickEffects() error {
 			lfoVal := lfoValue(ch.vibratoPhase, ch.vibratoWaveform)
 			// Period-domain additive delta: (sineTable[phase] * depth*4) >> 9
 			periodDelta := (lfoVal * ch.vibratoDepth) >> 9
-			vibPeriod := ch.period + periodDelta
-			if vibPeriod < 1 {
-				vibPeriod = 1
-			}
+			vibPeriod := max(ch.period+periodDelta, 1)
 			ch.effectiveSampleDelta = player.periodToSampleDelta(ch.instrument, vibPeriod, ch.finetune)
 		}
 
@@ -627,10 +624,7 @@ func (player *Player) Tick() error {
 				// Effect C will set the volume on a channel to the setting specified by the
 				// xxxxyyyy value.  Legal volumes are in the  range of 0 to 64.   An attempt
 				// to set the volume to a higher value than 64 will just set it to 64.
-				ch.volume = note.EffectData
-				if ch.volume > 64 {
-					ch.volume = 64
-				}
+				ch.volume = min(note.EffectData, 64)
 			case fxPatternBreak: // Pattern break
 				// This effect is equivalent to a  position jump to the next pattern  in the
 				// pattern table, with the arguments xxxx*10+yyyy specifying the line within

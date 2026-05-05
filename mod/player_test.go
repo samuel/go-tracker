@@ -84,7 +84,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 	p.channels[0].sampleOffset = 10.0
 
 	// Row 1
-	for i := 0; i < 6; i++ {
+	for range 6 {
 		if err := p.Tick(); err != nil {
 			t.Fatal(err)
 		}
