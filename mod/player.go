@@ -11,6 +11,7 @@ TODO:
 import (
 	"fmt"
 	"log"
+	"math"
 
 	"github.com/samuel/go-dsp/dsp"
 )
@@ -108,21 +109,28 @@ type Player struct {
 	// ptCompatibility if true attempts to be compatible with ProTracker 1/2
 	ptCompatibility    bool
 	amigaFilterEnabled bool
+	amigaFilterCoeff   float64
+	amigaFilterLeft    float32
+	amigaFilterRight   float32
 }
 
 func NewPlayer(mod *Mod, outputSampleRate int, interpolation Interpolation) (*Player, error) {
+	fc := 3270.0
+	t := math.Tan(math.Pi * fc / float64(outputSampleRate))
 	player := &Player{
-		mod:              mod,
-		outputSampleRate: outputSampleRate,
-		patternIndex:     -1,
-		patternJump:      -1,
-		pos:              -1,
-		pattern:          nil,
-		row:              63,
-		tick:             9999999999,
-		interpolation:    interpolation,
-		logf:             func(string, ...any) {},
-		ptCompatibility:  true,
+		mod:                mod,
+		outputSampleRate:   outputSampleRate,
+		patternIndex:       -1,
+		patternJump:        -1,
+		pos:                -1,
+		pattern:            nil,
+		row:                63,
+		tick:               9999999999,
+		interpolation:      interpolation,
+		logf:               func(string, ...any) {},
+		ptCompatibility:    true,
+		amigaFilterEnabled: true,
+		amigaFilterCoeff:   t / (1 + t),
 	}
 	if err := player.SetSpeed(DefaultSpeed); err != nil {
 		return nil, err
@@ -857,6 +865,14 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 				}
 			}
 		}
+		if player.amigaFilterEnabled {
+			coeff := float32(player.amigaFilterCoeff)
+			player.amigaFilterLeft += coeff * (outLeft - player.amigaFilterLeft)
+			outLeft = player.amigaFilterLeft
+			player.amigaFilterRight += coeff * (outRight - player.amigaFilterRight)
+			outRight = player.amigaFilterRight
+		}
+
 		if outLeft < -1.0 {
 			outLeft = -1.0
 		} else if outLeft > 1.0 {
