@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/samuel/go-dsp/dsp"
+	"github.com/samuel/go-dsp/dsp/encoding"
 )
 
 var ErrEndOfSong = errors.New("gomod: end of song")
@@ -211,12 +212,12 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		}
 		if upsample <= 1 {
 			instrument.Sample = make([]float32, instrument.Length)
-			dsp.I8tof32(buf[:instrument.Length], instrument.Sample)
-			dsp.VScaleF32(instrument.Sample, instrument.Sample, 1.0/128.0)
+			encoding.I8ToF32(instrument.Sample, buf[:instrument.Length])
+			dsp.VScale(instrument.Sample, instrument.Sample, 1.0/128.0)
 		} else {
 			temp := make([]float32, instrument.Length*upsample)
-			dsp.I8tof32(buf[:instrument.Length], temp)
-			dsp.VScaleF32(temp, temp, 1.0/128.0)
+			encoding.I8ToF32(temp, buf[:instrument.Length])
+			dsp.VScale(temp, temp, 1.0/128.0)
 			zeroStufff32(temp[:instrument.Length], temp, upsample)
 			instrument.Sample = make([]float32, instrument.Length*upsample)
 			for i := range temp {

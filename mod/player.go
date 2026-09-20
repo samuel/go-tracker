@@ -862,11 +862,11 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 						samp = ch.instrument.Sample[off]
 					}
 				case Linear:
-					samp = dsp.LinearF32(ch.instrument.Sample, float32(ch.sampleOffset))
+					samp = dsp.Linear(ch.instrument.Sample, float32(ch.sampleOffset))
 				case Hermite: // 4-point, 3rd-order Hermite (x-form)
-					samp = dsp.Hermite4p3oF32(ch.instrument.Sample, float32(ch.sampleOffset))
+					samp = dsp.Hermite4p3o(ch.instrument.Sample, float32(ch.sampleOffset))
 				case Optimal:
-					samp = dsp.Optimal2x6p5oF32(ch.instrument.Sample, float32(ch.sampleOffset))
+					samp = dsp.Optimal2x6p5o(ch.instrument.Sample, float32(ch.sampleOffset))
 				case Sinc:
 					n := int(ch.sampleOffset)
 					frac := ch.sampleOffset - float64(n)
