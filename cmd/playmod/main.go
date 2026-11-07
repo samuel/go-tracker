@@ -76,9 +76,6 @@ func main() {
 		if err != nil {
 			log.Fatalf("Failed to create file '%s': %s", *flagOutPath, err)
 		}
-		//nolint:errcheck // this is a duplicate close, there's one after the writes -- this handles early exit
-		defer f.Close()
-
 		w, err := wave.NewWriter(f, wave.Format{
 			SampleType:    wave.SampleTypePCM,
 			Channels:      2,
@@ -88,11 +85,6 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		defer func() {
-			if err := w.Close(); err != nil {
-				log.Fatal(err)
-			}
-		}()
 
 		buf := [][]float32{
 			make([]float32, outputSampleRate*256),
@@ -126,10 +118,12 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		// The file is closed by the wave writer (TODO: it shouldn't)
-		// if err := f.Close(); err != nil {
-		// 	log.Fatal(err)
-		// }
+		if err := w.Close(); err != nil {
+			log.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 
@@ -142,8 +136,11 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT)
 	select {
-	case <-engine.errChan:
-		// println("done")
+	case err := <-engine.errChan:
+		if !errors.Is(err, mod.ErrEndOfSong) {
+			engine.Stop()
+			log.Fatal(err)
+		}
 	case <-sigCh:
 		// println("stop signal")
 	}

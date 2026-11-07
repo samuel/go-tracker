@@ -108,6 +108,9 @@ func (br *bufferedReader) Seek(offset int64, whence int) (int64, error) {
 
 func main() {
 	if err := filepath.Walk(os.Args[1], func(path string, info fs.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
 		ext := strings.ToLower(filepath.Ext(path))
 		switch ext {
 		case ".zip":
@@ -115,8 +118,10 @@ func main() {
 			if err != nil {
 				return err
 			}
-			defer f.Close()
-			if err := walkZIP(f, info.Size()); err != nil {
+			err = walkZIP(f, info.Size())
+			// Read-only, so a close error can't affect the scan.
+			_ = f.Close()
+			if err != nil {
 				return err
 			}
 		case ".mod":
@@ -174,13 +179,4 @@ func printModInfo(path string, m *mod.Mod) {
 		fmt.Printf(" %02X", fx)
 	}
 	fmt.Println()
-}
-
-func loadMODFile(path string) (*mod.Mod, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return mod.DecodeMod(f, 1)
 }
