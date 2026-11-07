@@ -11,18 +11,21 @@ const (
 	testTypeOff         = 1080
 	testPatternsOff     = 1084
 	testPatternSize     = 64 * 4 * 4
+	// Offsets of instrument 1's volume, repeat start, and repeat length.
+	testVolumeOff      = 20 + 25
+	testRepeatStartOff = 20 + 26
+	testRepeatLenOff   = 20 + 28
 )
 
 var testSample = []float32{0.5, -0.5, 0.25, 0}
 
-// encodeTestMod returns a 4-channel M.K. mod with nPatterns patterns, a pattern table of [0],
-// and a single 4-byte sample in instrument 1.
+// encodeTestMod returns a 4-channel M.K. mod with nPatterns patterns played in order, and a
+// single sample in instrument 1.
 func encodeTestMod(t *testing.T, nPatterns int, inst Instrument) []byte {
 	t.Helper()
 	m := testMod(4, nil, make([][][]Note, nPatterns)...)
 	m.Type = "M.K."
 	m.Name = "test"
-	m.PatternTable = []int{0}
 	m.Instruments = []*Instrument{&inst}
 	for range 30 {
 		m.Instruments = append(m.Instruments, &Instrument{})
@@ -119,6 +122,8 @@ func TestDecodeModPatternCountScansFullTable(t *testing.T) {
 	// The song uses only pattern 0, but an unused table entry references pattern 1,
 	// which is stored in the file before the sample data.
 	data := encodeTestMod(t, 2, defaultTestInstrument())
+	data[testHeaderSize] = 1 // song length
+	clear(data[testPatternTableOff : testPatternTableOff+2])
 	data[testPatternTableOff+5] = 1
 	m, err := DecodeMod(bytes.NewReader(data), 1)
 	if err != nil {
@@ -160,11 +165,11 @@ func TestDecodeModClampsInstrument(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inst := defaultTestInstrument()
-			inst.Volume = 100
-			inst.RepeatStart = tt.repeatStart
-			inst.RepeatLength = tt.repLen
-			m, err := DecodeMod(bytes.NewReader(encodeTestMod(t, 1, inst)), 1)
+			data := encodeTestMod(t, 1, defaultTestInstrument())
+			data[testVolumeOff] = 100
+			data[testRepeatStartOff+1] = byte(tt.repeatStart / 2)
+			data[testRepeatLenOff+1] = byte(tt.repLen / 2)
+			m, err := DecodeMod(bytes.NewReader(data), 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,8 +188,7 @@ func TestDecodeModSoundtrackerRepeatStart(t *testing.T) {
 	// 15-sample files store the repeat start in bytes and skip the data before it.
 	sample := []float32{0.5, -0.5, 0.25, 0, 0.125, -0.125, 0.375, -0.25}
 	m := testMod(4, nil, nil)
-	// EncodeMod writes RepeatStart/2, so 8 is stored as 4 (bytes in a 15-sample file).
-	m.Instruments = []*Instrument{{Volume: 64, Length: len(sample), RepeatStart: 8, RepeatLength: 4, Sample: sample}}
+	m.Instruments = []*Instrument{{Volume: 64, Length: len(sample), RepeatLength: 4, Sample: sample}}
 	for range 14 {
 		m.Instruments = append(m.Instruments, &Instrument{})
 	}
@@ -192,7 +196,9 @@ func TestDecodeModSoundtrackerRepeatStart(t *testing.T) {
 	if err := EncodeMod(&buf, m); err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeMod(bytes.NewReader(buf.Bytes()), 1)
+	data := buf.Bytes()
+	data[testRepeatStartOff+1] = 4 // bytes
+	got, err := DecodeMod(bytes.NewReader(data), 1)
 	if err != nil {
 		t.Fatal(err)
 	}

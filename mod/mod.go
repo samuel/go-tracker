@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"regexp"
 	"strconv"
 
 	"github.com/samuel/go-dsp/dsp"
@@ -15,9 +14,8 @@ import (
 var ErrEndOfSong = errors.New("gomod: end of song")
 
 type Mod struct {
-	Type string
-	Name string
-	// SampleRate      int
+	Type            string
+	Name            string
 	ChannelCount    int
 	RestartPosition int // only used by Noisetracker -- generally 127
 	// PatternTable is the patterns to play in each song position (0..127)
@@ -72,43 +70,12 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	}
 
 	nSamples := 31
-	nChannels := 4
 	typ := string(buf[:4])
-	switch typ {
-	default:
-		// Fasttracker
-		reCh1 := regexp.MustCompile(`^\dCHN$`)
-		reCh2 := regexp.MustCompile(`^\d\dCH$`)
-		switch {
-		case reCh1.MatchString(typ):
-			var err error
-			nChannels, err = strconv.Atoi(typ[:1])
-			if err != nil {
-				return nil, fmt.Errorf("mod: failed to parse type %q", typ)
-			}
-		case reCh2.MatchString(typ):
-			var err error
-			nChannels, err = strconv.Atoi(typ[:2])
-			if err != nil {
-				return nil, fmt.Errorf("mod: failed to parse type %q", typ)
-			}
-		default:
-			nSamples = 15
-		}
-	// Protracker and variants
-	case "M.K.", "M!K!":
+	nChannels, ok := channelsForTag(typ)
+	if !ok {
+		// Soundtracker: no tag, 15 samples.
+		nSamples = 15
 		nChannels = 4
-	// Star Tracker
-	case "FLT4", "EXO4":
-		nChannels = 4
-	case "FLT8", "EXO8":
-		nChannels = 8
-	// Oktalyzer (Amiga)
-	case "OKTA":
-		nChannels = 8
-	// Oktalyser (Atari)
-	case "CD81":
-		nChannels = 8
 	}
 	if nChannels < 1 {
 		return nil, fmt.Errorf("mod: invalid channel count in type %q", typ)
@@ -117,8 +84,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	mod := &Mod{
 		Type:         typ,
 		ChannelCount: nChannels,
-		// SampleRate:   DefaultModSamplerate,
-		Upsampling: upsample,
+		Upsampling:   upsample,
 	}
 
 	// Read name
@@ -268,69 +234,222 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			}
 		}
 	}
-	// if upsample > 1 {
-	// 	mod.SampleRate *= upsample
-	// }
-
 	return mod, nil
 }
 
-func (inst *Instrument) SampleRate(finetune int) int {
-	sr := DefaultModSamplerate
-	if finetune != 0 {
-		sr = int(float64(sr) * math.Pow(2, float64(finetune)/(12*8)))
+// channelsForTag returns the channel count for a 31-sample mod type tag. It reports false
+// for unknown tags, which are read as 15-sample Soundtracker mods.
+func channelsForTag(tag string) (int, bool) {
+	switch tag {
+	case "M.K.", "M!K!", "FLT4", "EXO4":
+		return 4, true
+	case "FLT8", "EXO8", "OKTA", "CD81":
+		return 8, true
 	}
-	if inst.Upsampling > 1 {
-		sr *= inst.Upsampling
+	if len(tag) != 4 {
+		return 0, false
 	}
-	return sr
+	// Fasttracker: "xCHN" or "xxCH".
+	var digits string
+	switch {
+	case tag[1:] == "CHN":
+		digits = tag[:1]
+	case tag[2:] == "CH":
+		digits = tag[:2]
+	default:
+		return 0, false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	// A count of 0 is still a tag, so it isn't read as a Soundtracker mod.
+	n, _ := strconv.Atoi(digits)
+	return n, true
 }
 
+const (
+	maxSampleBytes = 0xffff * 2 // sample lengths are stored as 16-bit word counts
+	// stOffsetTag is the offset of the type tag, which holds pattern data in 15-sample mods.
+	stOffsetTag = 1080
+	// stHeaderSize is the size of a 15-sample mod's header.
+	stHeaderSize = 20 + 15*30 + 130
+)
+
+// validateEncode checks that mod can be written in a form that DecodeMod reads back unchanged.
+func validateEncode(mod *Mod) error {
+	if mod.ChannelCount < 1 {
+		return fmt.Errorf("mod: invalid channel count %d", mod.ChannelCount)
+	}
+	if mod.Upsampling != 1 {
+		return fmt.Errorf("mod: can't encode an upsampling ratio of %d", mod.Upsampling)
+	}
+	if len(mod.Name) > 20 {
+		return fmt.Errorf("mod: name %q is longer than 20 bytes", mod.Name)
+	}
+	switch len(mod.Instruments) {
+	case 15:
+		if mod.ChannelCount != 4 {
+			return fmt.Errorf("mod: 15-sample mods have 4 channels, not %d", mod.ChannelCount)
+		}
+	case 31:
+		n, ok := channelsForTag(mod.Type)
+		if !ok {
+			return fmt.Errorf("mod: unknown type tag %q", mod.Type)
+		}
+		if n != mod.ChannelCount {
+			return fmt.Errorf("mod: type tag %q is for %d channels, not %d", mod.Type, n, mod.ChannelCount)
+		}
+	default:
+		return fmt.Errorf("mod: instrument count must be 15 or 31, got %d", len(mod.Instruments))
+	}
+	if mod.RestartPosition < 0 || mod.RestartPosition > 255 {
+		return fmt.Errorf("mod: restart position %d is out of range", mod.RestartPosition)
+	}
+
+	for i, inst := range mod.Instruments {
+		if err := validateEncodeInstrument(inst, len(mod.Instruments)); err != nil {
+			return fmt.Errorf("mod: instrument %d: %w", i+1, err)
+		}
+	}
+
+	if len(mod.PatternTable) < 1 || len(mod.PatternTable) > 128 {
+		return fmt.Errorf("mod: pattern table length must be 1 to 128, got %d", len(mod.PatternTable))
+	}
+	// DecodeMod reads as many patterns as the highest of all 128 table entries. Patterns the song
+	// doesn't use are kept by writing the last pattern number in the last, unused entry.
+	highest := 0
+	for pos, p := range mod.PatternTable {
+		if p < 0 || p > 0x7f {
+			return fmt.Errorf("mod: pattern table entry %d is out of range: %d", pos, p)
+		}
+		highest = max(highest, p)
+	}
+	switch {
+	case len(mod.Patterns) <= highest:
+		return fmt.Errorf("mod: the pattern table references %d patterns, but there are %d", highest+1, len(mod.Patterns))
+	case len(mod.Patterns) > highest+1 && len(mod.PatternTable) == 128:
+		return fmt.Errorf("mod: %d patterns are stored but the full pattern table references %d", len(mod.Patterns), highest+1)
+	case len(mod.Patterns) > 128:
+		return fmt.Errorf("mod: %d patterns is more than 128", len(mod.Patterns))
+	}
+	for i, pattern := range mod.Patterns {
+		if len(pattern) != rowsPerPattern {
+			return fmt.Errorf("mod: pattern %d has %d rows, want %d", i, len(pattern), rowsPerPattern)
+		}
+		for r, row := range pattern {
+			if len(row) != mod.ChannelCount {
+				return fmt.Errorf("mod: pattern %d row %d has %d notes, want %d", i, r, len(row), mod.ChannelCount)
+			}
+			for c, n := range row {
+				if n.Instrument < 0 || n.Instrument > 0xff || n.Period < 0 || n.Period > 0xfff ||
+					n.EffectCmd < 0 || n.EffectCmd > 0xf || n.EffectData < 0 || n.EffectData > 0xff {
+					return fmt.Errorf("mod: pattern %d row %d channel %d: note %+v is out of range", i, r, c, n)
+				}
+			}
+		}
+	}
+
+	if len(mod.Instruments) == 15 {
+		// The tag offset holds pattern data, which must not look like a tag.
+		var b [4]byte
+		encodeNote(b[:], mod.Patterns[0][(stOffsetTag-stHeaderSize)/16][0])
+		if _, ok := channelsForTag(string(b[:])); ok {
+			return fmt.Errorf("mod: pattern 0 data reads as type tag %q", b[:])
+		}
+	}
+	return nil
+}
+
+func validateEncodeInstrument(inst *Instrument, nInstruments int) error {
+	if len(inst.Name) > 22 {
+		return fmt.Errorf("name %q is longer than 22 bytes", inst.Name)
+	}
+	if inst.Length < 0 || inst.Length > maxSampleBytes || inst.Length%2 != 0 {
+		return fmt.Errorf("length %d must be even and at most %d", inst.Length, maxSampleBytes)
+	}
+	if len(inst.Sample) != inst.Length {
+		return fmt.Errorf("length is %d but the sample has %d points", inst.Length, len(inst.Sample))
+	}
+	if inst.Finetune < -8 || inst.Finetune > 7 {
+		return fmt.Errorf("finetune %d is out of range", inst.Finetune)
+	}
+	if inst.Volume < 0 || inst.Volume > 64 {
+		return fmt.Errorf("volume %d is out of range", inst.Volume)
+	}
+	if inst.RepeatStart < 0 || inst.RepeatStart%2 != 0 || inst.RepeatLength < 0 || inst.RepeatLength%2 != 0 {
+		return fmt.Errorf("repeat start %d and length %d must be even", inst.RepeatStart, inst.RepeatLength)
+	}
+	if inst.RepeatLength > 0 && inst.RepeatStart+inst.RepeatLength > inst.Length {
+		return fmt.Errorf("loop %d+%d is past the end of the sample", inst.RepeatStart, inst.RepeatLength)
+	}
+	if inst.RepeatStart != 0 && (inst.RepeatLength == 0 || nInstruments == 15) {
+		// DecodeMod drops a repeat start without a loop, and 15-sample mods store it in bytes
+		// and drop the data before it.
+		return fmt.Errorf("repeat start %d is not supported", inst.RepeatStart)
+	}
+	for i, v := range inst.Sample {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return fmt.Errorf("sample point %d is %v", i, v)
+		}
+	}
+	return nil
+}
+
+// encodeNote writes n in the 4-byte pattern format.
+func encodeNote(b []byte, n Note) {
+	b[0] = byte(n.Instrument&0xf0) | byte((n.Period>>8)&0xf)
+	b[1] = byte(n.Period & 0xff)
+	b[2] = byte(n.EffectCmd&0x0f) | byte((n.Instrument<<4)&0xf0)
+	b[3] = byte(n.EffectData)
+}
+
+// EncodeMod writes mod in the MOD format. Mods with 31 instruments are written with their
+// type tag, and mods with 15 instruments as Soundtracker mods. The mod is validated before
+// anything is written. Sample values are scaled down if needed to fit in 8 bits.
 func EncodeMod(w io.Writer, mod *Mod) error {
-	buf := make([]byte, 4096)
-	n := copy(buf, mod.Name)
-	buf[n] = 0
+	if err := validateEncode(mod); err != nil {
+		return err
+	}
+
+	buf := make([]byte, max(130+4, rowsPerPattern*mod.ChannelCount*4))
+	clear(buf[:20])
+	copy(buf, mod.Name)
 	if _, err := w.Write(buf[:20]); err != nil {
 		return fmt.Errorf("mod: failed to write name: %w", err)
 	}
 
 	for _, inst := range mod.Instruments {
-		n := copy(buf, inst.Name)
-		for ; n < 22; n++ {
-			buf[n] = 0
+		clear(buf[:22])
+		copy(buf, inst.Name)
+		putWord := func(b []byte, v int) {
+			b[0] = byte(v >> 8)
+			b[1] = byte(v)
 		}
-		buf[22] = byte((inst.Length / 2) >> 8)
-		buf[23] = byte((inst.Length / 2) & 0xff)
-		finetune := inst.Finetune
-		if finetune < 0 {
-			finetune += 16
-		}
-		buf[24] = byte(finetune)
+		putWord(buf[22:], inst.Length/2)
+		buf[24] = byte(inst.Finetune & 0xf)
 		buf[25] = byte(inst.Volume)
-		buf[26] = byte((inst.RepeatStart / 2) >> 8)
-		buf[27] = byte((inst.RepeatStart / 2) & 0xff)
-		buf[28] = byte((inst.RepeatLength / 2) >> 8)
-		buf[29] = byte((inst.RepeatLength / 2) & 0xff)
+		putWord(buf[26:], inst.RepeatStart/2)
+		putWord(buf[28:], inst.RepeatLength/2)
 		if _, err := w.Write(buf[:30]); err != nil {
 			return fmt.Errorf("mod: failed to write sample: %w", err)
 		}
 	}
 
-	if len(mod.PatternTable) > 128 {
-		return fmt.Errorf("mod: pattern table size is greater than 128: %d", len(mod.PatternTable))
-	}
-	// Make sure to write only 0 in unused pattern table entries
-	for i := range buf[:130+4] {
-		buf[i] = 0
-	}
+	// Unused pattern table entries are 0, apart from the last.
+	clear(buf[:130+4])
 	buf[0] = byte(len(mod.PatternTable))
 	buf[1] = byte(mod.RestartPosition)
 	for i, v := range mod.PatternTable {
 		buf[2+i] = byte(v)
 	}
-	n = 130
-	if len(mod.Instruments) > 15 {
-		copy(buf[130:130+4], []byte(mod.Type))
+	if len(mod.PatternTable) < 128 {
+		buf[2+127] = byte(len(mod.Patterns) - 1)
+	}
+	n := 130
+	if len(mod.Instruments) == 31 {
+		copy(buf[130:130+4], mod.Type)
 		n += 4
 	}
 	if _, err := w.Write(buf[:n]); err != nil {
@@ -339,11 +458,8 @@ func EncodeMod(w io.Writer, mod *Mod) error {
 	for _, pattern := range mod.Patterns {
 		offset := 0
 		for _, row := range pattern {
-			for _, channel := range row {
-				buf[offset] = byte(channel.Instrument&0xf0) | byte((channel.Period>>8)&0xf)
-				buf[offset+1] = byte(channel.Period & 0xff)
-				buf[offset+2] = byte(channel.EffectCmd&0x0f) | byte((channel.Instrument<<4)&0xf0)
-				buf[offset+3] = byte(channel.EffectData)
+			for _, note := range row {
+				encodeNote(buf[offset:], note)
 				offset += 4
 			}
 		}
@@ -352,70 +468,31 @@ func EncodeMod(w io.Writer, mod *Mod) error {
 		}
 	}
 
-	// TODO: handle downsampling if oversampled
 	for _, inst := range mod.Instruments {
 		if inst.Length == 0 {
 			continue
 		}
-		if mod.Upsampling != 1 {
-			return fmt.Errorf("mod: unsupported unsample of %d", mod.Upsampling)
-		}
-		if cap(buf) < len(inst.Sample) {
-			buf = make([]byte, len(inst.Sample))
-		}
-		// On decoding the samples are divided by 128 so that the range [-128,127] can be fit into [-1,1).
-		// However, when encoding, it's possible for samples to use the full range [-1,1] in which case
-		// multiplying by 128 would overflow an int8. Try to adapt to whatever the range needs to be to fit
-		// while hopefully still maintaining that decode + encode does not change the sample values.
-		var maxSample, minSample float32
-		for _, v := range inst.Sample {
-			if v > maxSample {
-				maxSample = v
-			}
-			if v < minSample {
-				minSample = v
-			}
-		}
-		mult := float32(1.0)
-		if maxSample != 0.0 {
-			mult = 127 / maxSample
-		}
-		if minSample != 0.0 {
-			if m := -128 / minSample; m < mult {
-				mult = m
-			}
-		}
-		if mult > 128 {
-			mult = 128
-		}
-		for i, v := range inst.Sample {
-			buf[i] = byte(int8(v * mult))
-		}
-		if _, err := w.Write(buf[:len(inst.Sample)]); err != nil {
+		if _, err := w.Write(encodeSample(inst.Sample)); err != nil {
 			return fmt.Errorf("mod: failed to write instrument: %w", err)
 		}
 	}
-
 	return nil
 }
 
-/*
-Finetune to samplign rate
-		case  0 : return 8363;
-		case  1 : return 8413;
-		case  2 : return 8463;
-		case  3 : return 8529;
-		case  4 : return 8581;
-		case  5 : return 8651;
-		case  6 : return 8723;
-		case  7 : return 8757;
-		case  8 : return 7895;
-		case  9 : return 7941;
-		case 10 : return 7985;
-		case 11 : return 8046;
-		case 12 : return 8107;
-		case 13 : return 8169;
-		case 14 : return 8232;
-		case 15 : return 8280;
-		default : return 8363;
-*/
+// encodeSample converts a sample to signed 8-bit. DecodeMod divides by 128, so values are
+// multiplied by 128 unless that would overflow, in which case the sample is scaled to fit.
+func encodeSample(sample []float32) []byte {
+	mult := float32(128)
+	for _, v := range sample {
+		if v > 0 {
+			mult = min(mult, 127/v)
+		} else if v < 0 {
+			mult = min(mult, -128/v)
+		}
+	}
+	out := make([]byte, len(sample))
+	for i, v := range sample {
+		out[i] = byte(int8(min(max(float32(math.Round(float64(v*mult))), -128), 127)))
+	}
+	return out
+}

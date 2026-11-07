@@ -423,8 +423,8 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	if player.ended {
 		return 0, ErrEndOfSong
 	}
-	// Mix gain normalizes assuming half the channels contribute to each side,
-	// matching the classic ProTracker hard-pan layout (ch0,ch3 left; ch1,ch2 right).
+	// Mix gain normalizes assuming half the channels contribute to each side, as with
+	// hard-panned LRRL channels.
 	mixGain := float32(2.0) / float32(len(player.channels))
 	for s := range samplesOut[0] {
 		if player.samplesToNextTick <= 0 {
