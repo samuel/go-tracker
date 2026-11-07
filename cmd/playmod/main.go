@@ -79,7 +79,12 @@ func main() {
 		//nolint:errcheck // this is a duplicate close, there's one after the writes -- this handles early exit
 		defer f.Close()
 
-		w, err := wave.NewWriter(f, wave.SampleTypePCM, 2, outputSampleRate, 16)
+		w, err := wave.NewWriter(f, wave.Format{
+			SampleType:    wave.SampleTypePCM,
+			Channels:      2,
+			SampleRate:    outputSampleRate,
+			BitsPerSample: 16,
+		})
 		if err != nil {
 			log.Fatal(err)
 		}

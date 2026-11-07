@@ -3,6 +3,7 @@ package mod
 import (
 	"bytes"
 	"fmt"
+	"slices"
 )
 
 type Interpolation int
@@ -145,9 +146,9 @@ func zeroTermString(b []byte) string {
 func zeroStufff32(input, output []float32, ratio int) {
 	zeros := make([]float32, ratio-1)
 	// Work backwards in case input and output overlap
-	for i := len(input) - 1; i >= 0; i-- {
+	for i, v := range slices.Backward(input) {
 		j := i * ratio
-		output[j] = input[i]
+		output[j] = v
 		copy(output[j+1:], zeros)
 	}
 }

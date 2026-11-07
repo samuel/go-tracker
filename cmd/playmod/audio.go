@@ -40,8 +40,8 @@ type Engine struct {
 	// SPSC ring buffer: the render goroutine writes, the oto reader reads.
 	// Indexed by (pos & ringMask) to avoid modulo.
 	ringBuf  [nChannels][]float32
-	writePos int64 // atomic: total frames committed to the ring buffer
-	readPos  int64 // atomic: total frames consumed from the ring buffer
+	writePos atomic.Int64 // total frames committed to the ring buffer
+	readPos  atomic.Int64 // total frames consumed from the ring buffer
 
 	// stagingBuf is pre-allocated once and reused by the render goroutine so
 	// that the hot render path makes zero heap allocations.
@@ -78,7 +78,7 @@ func (e *Engine) Read(p []byte) (int, error) {
 	// partial reads are fine and avoid a deadlock when the requested byte count
 	// exceeds the ring buffer capacity.
 	for {
-		avail := int(atomic.LoadInt64(&e.writePos) - atomic.LoadInt64(&e.readPos))
+		avail := int(e.writePos.Load() - e.readPos.Load())
 		if avail > 0 {
 			if avail < frames {
 				frames = avail
@@ -93,14 +93,14 @@ func (e *Engine) Read(p []byte) (int, error) {
 		}
 	}
 
-	rp := int(atomic.LoadInt64(&e.readPos))
+	rp := int(e.readPos.Load())
 	for i := range frames {
 		idx := (rp + i) & ringMask
 		off := i * bytesPerFrame
 		binary.LittleEndian.PutUint32(p[off:], math.Float32bits(e.ringBuf[0][idx]))
 		binary.LittleEndian.PutUint32(p[off+4:], math.Float32bits(e.ringBuf[1][idx]))
 	}
-	atomic.AddInt64(&e.readPos, int64(frames))
+	e.readPos.Add(int64(frames))
 	return frames * bytesPerFrame, nil
 }
 
@@ -118,7 +118,7 @@ func (e *Engine) runRender() {
 
 		// Back off when the ring buffer is nearly full so we don't overwrite
 		// frames the reader hasn't consumed yet.
-		for int(atomic.LoadInt64(&e.writePos)-atomic.LoadInt64(&e.readPos)) > ringFrames-renderChunk {
+		for int(e.writePos.Load()-e.readPos.Load()) > ringFrames-renderChunk {
 			select {
 			case <-e.stopRender:
 				return
@@ -129,13 +129,13 @@ func (e *Engine) runRender() {
 
 		n, err := e.source.Process(staging)
 		if n > 0 {
-			wp := int(atomic.LoadInt64(&e.writePos))
+			wp := int(e.writePos.Load())
 			for i := range n {
 				idx := (wp + i) & ringMask
 				e.ringBuf[0][idx] = staging[0][i]
 				e.ringBuf[1][idx] = staging[1][i]
 			}
-			atomic.AddInt64(&e.writePos, int64(n))
+			e.writePos.Add(int64(n))
 		}
 		if err != nil {
 			select {
