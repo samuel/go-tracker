@@ -299,6 +299,16 @@ func (player *Player) endOfSong() error {
 	return ErrEndOfSong
 }
 
+// inPatternLoop reports whether any channel is repeating a pattern loop.
+func (player *Player) inPatternLoop() bool {
+	for _, ch := range player.channels {
+		if ch.loopCount != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // markVisited records the current row and reports whether it was already played.
 func (player *Player) markVisited() bool {
 	bit := uint64(1) << uint(player.row)
@@ -459,7 +469,9 @@ func (player *Player) Tick() error {
 				player.pattern = player.mod.Patterns[player.mod.PatternTable[player.patternIndex]]
 			}
 		}
-		if player.markVisited() && !player.opts.Loop {
+		// Rows replayed by an active pattern loop (E6x) aren't a song loop, even when the
+		// loop body jumps to other positions.
+		if player.markVisited() && !player.opts.Loop && !player.inPatternLoop() {
 			return player.endOfSong()
 		}
 		player.logf(rowLogFormat, player.patternIndex, player.row)
@@ -861,10 +873,6 @@ func (player *Player) Tick() error {
 						}
 						if ch.loopCount != 0 {
 							// TODO: delay setting row until end of current row
-							// Rows inside the loop are replayed intentionally.
-							for r := ch.loopStart; r <= player.row; r++ {
-								player.visited[player.patternIndex] &^= uint64(1) << uint(r)
-							}
 							player.row = ch.loopStart - 1
 						}
 					}

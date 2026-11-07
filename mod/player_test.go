@@ -2,6 +2,8 @@ package mod
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"testing"
 )
 
@@ -365,5 +367,119 @@ func TestProcessMismatchedBuffers(t *testing.T) {
 	p := newTestPlayer(t, testMod(1, []*Instrument{testInstrument()}, nil), nil)
 	if _, err := p.Process([][]float32{make([]float32, 8), make([]float32, 4)}); err == nil {
 		t.Error("expected error for mismatched buffer lengths")
+	}
+}
+
+// measureFrequency estimates the frequency of a periodic signal from the time between its
+// first and last rising zero crossings, interpolated between samples.
+func measureFrequency(samples []float32, sampleRate int) float64 {
+	var first, last float64
+	crossings := 0
+	for i := 1; i < len(samples); i++ {
+		a, b := samples[i-1], samples[i]
+		if a < 0 && b >= 0 {
+			t := float64(i-1) + float64(-a/(b-a))
+			if crossings == 0 {
+				first = t
+			}
+			last = t
+			crossings++
+		}
+	}
+	if crossings < 2 {
+		return 0
+	}
+	return float64(crossings-1) * float64(sampleRate) / (last - first)
+}
+
+func TestPitchAndFinetune(t *testing.T) {
+	// One cycle every 32 samples at the Amiga sample rate for middle C.
+	const samplesPerCycle = 32
+	sample := make([]float32, 2*samplesPerCycle)
+	for i := range sample {
+		sample[i] = float32(0.5 * math.Sin(2*math.Pi*float64(i)/samplesPerCycle))
+	}
+	// wantPeriod is the finetuned period from the ProTracker 2.1A period table.
+	tests := []struct {
+		period     int
+		finetune   int
+		wantPeriod int
+	}{
+		{428, 0, 428}, {428, 2, 422}, {428, 7, 407}, {428, -1, 431}, {428, -8, 453},
+		{856, 0, 856}, {856, 3, 838}, {214, 0, 214}, {214, -4, 220}, {113, 5, 109},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("period %d finetune %d", tt.period, tt.finetune), func(t *testing.T) {
+			inst := &Instrument{
+				Volume:       64,
+				Finetune:     tt.finetune,
+				Length:       len(sample),
+				RepeatLength: len(sample),
+				Sample:       sample,
+			}
+			m := testMod(1, []*Instrument{inst}, [][]Note{{{Instrument: 1, Period: tt.period}}})
+			const rate = 44100
+			p, err := NewPlayer(m, rate, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := [][]float32{make([]float32, rate), make([]float32, rate)}
+			if _, err := p.Process(out); err != nil {
+				t.Fatal(err)
+			}
+			// Skip the silent first tick and the output filter settling.
+			got := measureFrequency(out[0][rate/10:], rate)
+			want := float64(DefaultModSamplerate) / samplesPerCycle * float64(middleC) / float64(tt.wantPeriod)
+			if math.Abs(got-want)/want > 0.001 {
+				t.Errorf("frequency = %.3f Hz, want %.3f Hz (period %d)", got, want, tt.wantPeriod)
+			}
+		})
+	}
+}
+
+func TestPatternLoopAcrossPositions(t *testing.T) {
+	// The loop body breaks to position 1, which jumps back into position 0. The second
+	// pass through position 1 is part of the loop, not a song loop.
+	m := testMod(2, []*Instrument{testInstrument()},
+		[][]Note{
+			{{EffectCmd: fxExtendedEffects, EffectData: 0x60}},
+			{{EffectCmd: fxPatternBreak, EffectData: 0}},
+			{},
+			{{EffectCmd: fxExtendedEffects, EffectData: 0x61}},
+			{},
+			{{EffectCmd: fxPositionJump, EffectData: 0}},
+		},
+		[][]Note{{{EffectCmd: fxPositionJump, EffectData: 0}, {EffectCmd: fxPatternBreak, EffectData: 2}}},
+	)
+	p := newTestPlayer(t, m, nil)
+	if err := p.SetSpeed(1); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tickRows(p, 30)
+	if !errors.Is(err, ErrEndOfSong) {
+		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	}
+	want := [][2]int{{0, 0}, {0, 1}, {1, 0}, {0, 2}, {0, 3}, {0, 0}, {0, 1}, {1, 0}, {0, 2}, {0, 3}, {0, 4}, {0, 5}}
+	if fmt.Sprint(rows) != fmt.Sprint(want) {
+		t.Errorf("rows = %v, want %v", rows, want)
+	}
+}
+
+func TestSongLoopAfterPatternLoop(t *testing.T) {
+	// A song loop back to rows before a pattern loop must still be detected.
+	m := testMod(1, []*Instrument{testInstrument()},
+		[][]Note{
+			{}, {},
+			{{EffectCmd: fxExtendedEffects, EffectData: 0x60}},
+			{{EffectCmd: fxExtendedEffects, EffectData: 0x62}},
+			{{EffectCmd: fxPositionJump, EffectData: 0}},
+		},
+	)
+	p := newTestPlayer(t, m, nil)
+	if err := p.SetSpeed(1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tickRows(p, 100); !errors.Is(err, ErrEndOfSong) {
+		t.Fatalf("err = %v, want ErrEndOfSong", err)
 	}
 }
