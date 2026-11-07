@@ -9,6 +9,7 @@ TODO:
 */
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -20,7 +21,10 @@ const (
 	// clock / 856 [C-2 period * 2] = sampling rate
 	// clockPAL     = 7093789.2 // Hz ~ 8287 sample rate
 	// clockNTSC    = 7159090.5 // Hz ~ 8363 sample rate (impulse tracker)
-	middleC      = 428
+	middleC        = 428
+	rowsPerPattern = 64
+	// rowLogFormat is the logger format for the start of a row, with the song position and row.
+	rowLogFormat = "%2d %2d"
 	panningRange = 256
 	defaultPan   = panningRange // / 2
 )
@@ -117,6 +121,9 @@ type Player struct {
 	amigaFilterCoeff   float64
 	amigaFilterLeft    float32
 	amigaFilterRight   float32
+	// visited holds a bit per row for each song position, used to detect song loops.
+	visited []uint64
+	ended   bool
 }
 
 type PlayerOptions struct {
@@ -127,19 +134,26 @@ type PlayerOptions struct {
 	Interpolation Interpolation
 	// NoGainLimit disables gain limiting. Set to true when the caller will handle out of range samples.
 	NoGainLimit bool
+	// Loop continues playback when the song jumps back to a row it already played. By default
+	// the player returns ErrEndOfSong at that point.
+	Loop bool
 }
 
 func NewPlayer(mod *Mod, outputSampleRate int, opt *PlayerOptions) (*Player, error) {
-	if opt == nil {
-		opt = &PlayerOptions{
-			DefaultPan:    256,
-			Interpolation: Linear,
-		}
+	if err := validateMod(mod); err != nil {
+		return nil, err
 	}
-	if opt.DefaultPan == 0 {
-		opt.DefaultPan = defaultPan
+	if outputSampleRate <= 0 {
+		return nil, fmt.Errorf("gomod: invalid output sample rate %d", outputSampleRate)
+	}
+	var opts PlayerOptions
+	if opt != nil {
+		opts = *opt
+	}
+	if opts.DefaultPan == 0 {
+		opts.DefaultPan = defaultPan
 	} else {
-		opt.DefaultPan = max(0, min(256, opt.DefaultPan))
+		opts.DefaultPan = max(0, min(256, opts.DefaultPan))
 	}
 	fc := 3270.0
 	t := math.Tan(math.Pi * fc / float64(outputSampleRate))
@@ -151,12 +165,13 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *PlayerOptions) (*Player, err
 		pos:                -1,
 		pattern:            nil,
 		row:                63,
-		tick:               9999999999,
-		interpolation:      opt.Interpolation,
+		opts:               opts,
+		interpolation:      opts.Interpolation,
 		logf:               func(string, ...any) {},
 		ptCompatibility:    true,
 		amigaFilterEnabled: true,
 		amigaFilterCoeff:   t / (1 + t),
+		visited:            make([]uint64, len(mod.PatternTable)),
 	}
 	if err := player.SetSpeed(DefaultSpeed); err != nil {
 		return nil, err
@@ -164,24 +179,26 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *PlayerOptions) (*Player, err
 	if err := player.SetBPM(DefaultBPM); err != nil {
 		return nil, err
 	}
+	// The next Tick starts a new row.
+	player.tick = player.speed - 1
 	player.samplesToNextTick = player.samplesPerTick
 	for range mod.ChannelCount {
 		player.channels = append(player.channels, &channel{
 			player:  player,
-			panning: opt.DefaultPan,
+			panning: opts.DefaultPan,
 		})
 	}
 	if mod.ChannelCount >= 1 {
-		player.channels[0].panning = -opt.DefaultPan
+		player.channels[0].panning = -opts.DefaultPan
 	}
 	if mod.ChannelCount >= 4 {
-		player.channels[3].panning = -opt.DefaultPan
+		player.channels[3].panning = -opts.DefaultPan
 	}
 	if mod.ChannelCount >= 6 {
-		player.channels[4].panning = -opt.DefaultPan
+		player.channels[4].panning = -opts.DefaultPan
 	}
 	if mod.ChannelCount >= 8 {
-		player.channels[7].panning = -opt.DefaultPan
+		player.channels[7].panning = -opts.DefaultPan
 	}
 	return player, nil
 }
@@ -205,15 +222,90 @@ func (player *Player) periodToSampleDelta(inst *Instrument, period int, finetune
 	return float64(DefaultModSamplerate*upsampling) * float64(middleC) / float64(player.outputSampleRate) / float64(adjustedPeriod)
 }
 
-func (player *Player) Seek(pattern, row int) {
-	if row >= 64 {
-		row = 63
+// validateMod checks that the mod has the structure the player indexes into.
+func validateMod(mod *Mod) error {
+	if mod == nil {
+		return errors.New("gomod: nil mod")
 	}
-	player.patternIndex = pattern
-	player.row = row
-	if player.patternIndex < len(player.mod.PatternTable) {
-		player.pattern = player.mod.Patterns[player.mod.PatternTable[player.patternIndex]]
+	if mod.ChannelCount < 1 {
+		return fmt.Errorf("gomod: invalid channel count %d", mod.ChannelCount)
 	}
+	if len(mod.PatternTable) == 0 {
+		return errors.New("gomod: empty pattern table")
+	}
+	for i, p := range mod.PatternTable {
+		if p < 0 || p >= len(mod.Patterns) {
+			return fmt.Errorf("gomod: pattern table entry %d references missing pattern %d", i, p)
+		}
+	}
+	for i, pat := range mod.Patterns {
+		if len(pat) != rowsPerPattern {
+			return fmt.Errorf("gomod: pattern %d has %d rows, expected %d", i, len(pat), rowsPerPattern)
+		}
+		for r, notes := range pat {
+			if len(notes) != mod.ChannelCount {
+				return fmt.Errorf("gomod: pattern %d row %d has %d notes, expected %d", i, r, len(notes), mod.ChannelCount)
+			}
+		}
+	}
+	for i, inst := range mod.Instruments {
+		if inst == nil {
+			return fmt.Errorf("gomod: instrument %d is nil", i+1)
+		}
+	}
+	return nil
+}
+
+// Seek positions playback so that the next tick starts the given song position and row.
+func (player *Player) Seek(position, row int) error {
+	if position < 0 || position >= len(player.mod.PatternTable) {
+		return fmt.Errorf("gomod: seek position %d out of range [0,%d)", position, len(player.mod.PatternTable))
+	}
+	if row < 0 || row >= rowsPerPattern {
+		return fmt.Errorf("gomod: seek row %d out of range [0,%d)", row, rowsPerPattern)
+	}
+	player.patternIndex = position
+	player.pattern = player.mod.Patterns[player.mod.PatternTable[position]]
+	// Tick advances the row before reading it.
+	player.row = row - 1
+	player.tick = player.speed - 1
+	player.samplesToNextTick = 0
+	player.patternBreak = 0
+	player.patternJump = -1
+	player.delayPattern = 0
+	player.delayed = false
+	player.ended = false
+	clear(player.visited)
+	for _, ch := range player.channels {
+		ch.loopStart = 0
+		ch.loopCount = 0
+		ch.noteDelayTicks = 0
+	}
+	return nil
+}
+
+// instrumentForNote returns the instrument for a 1-based note instrument number,
+// or nil if the number doesn't reference an instrument.
+func (player *Player) instrumentForNote(n int) *Instrument {
+	if n < 1 || n > len(player.mod.Instruments) {
+		return nil
+	}
+	return player.mod.Instruments[n-1]
+}
+
+// endOfSong marks playback as finished.
+func (player *Player) endOfSong() error {
+	player.ended = true
+	return ErrEndOfSong
+}
+
+// markVisited records the current row and reports whether it was already played.
+func (player *Player) markVisited() bool {
+	bit := uint64(1) << uint(player.row)
+	v := &player.visited[player.patternIndex]
+	seen := *v&bit != 0
+	*v |= bit
+	return seen
 }
 
 func (player *Player) SetLogger(fn LoggerFunc) {
@@ -299,21 +391,29 @@ func (player *Player) tickEffects() error {
 	return nil
 }
 
+// SetSpeed sets the number of ticks per row.
 func (player *Player) SetSpeed(tpr int) error {
-	if tpr == 0 {
-		tpr = 1
+	if tpr < 1 {
+		return fmt.Errorf("gomod: invalid speed %d", tpr)
 	}
 	player.speed = tpr
 	return nil
 }
 
+// SetBPM sets the tempo, which determines the tick duration.
 func (player *Player) SetBPM(bpm int) error {
+	if bpm < 1 {
+		return fmt.Errorf("gomod: invalid BPM %d", bpm)
+	}
 	player.bpm = bpm
 	player.samplesPerTick = player.outputSampleRate * 60 / (24 * bpm)
 	return nil
 }
 
 func (player *Player) Tick() error {
+	if player.ended {
+		return ErrEndOfSong
+	}
 	player.tick++
 	if player.tick < player.speed {
 		for _, ch := range player.channels {
@@ -343,23 +443,26 @@ func (player *Player) Tick() error {
 			player.patternBreak = 0
 			player.patternJump = -1
 			if player.patternIndex >= len(player.mod.PatternTable) {
-				return ErrEndOfSong
+				return player.endOfSong()
 			}
 			player.pattern = player.mod.Patterns[player.mod.PatternTable[player.patternIndex]]
 		} else {
 			player.row++
-			if player.row >= 64 {
+			if player.row >= rowsPerPattern {
 				player.row = player.patternBreak
 				player.patternBreak = 0
 				player.patternIndex++
 				player.pos++
 				if player.patternIndex >= len(player.mod.PatternTable) {
-					return ErrEndOfSong
+					return player.endOfSong()
 				}
 				player.pattern = player.mod.Patterns[player.mod.PatternTable[player.patternIndex]]
 			}
 		}
-		player.logf("%2d %2d", player.patternIndex, player.row)
+		if player.markVisited() && !player.opts.Loop {
+			return player.endOfSong()
+		}
+		player.logf(rowLogFormat, player.patternIndex, player.row)
 
 		// Reset effectiveSampleDelta to the base (no vibrato) for tick 0.
 		for _, ch := range player.channels {
@@ -380,14 +483,14 @@ func (player *Player) Tick() error {
 			if ch.noteDelayTicks != 0 { // && note.period == 0 {
 				// player.playNote(ch, ch.delayedNote)
 
-				if ch.delayedNote.Instrument != 0 {
+				if inst := player.instrumentForNote(ch.delayedNote.Instrument); inst != nil {
 					ch.ptSampleOffset = 0
 					if ch.delayedNote.Period == 0 && ch.playing {
-						ch.nextInstrument = player.mod.Instruments[ch.delayedNote.Instrument-1]
+						ch.nextInstrument = inst
 						ch.volume = ch.nextInstrument.Volume
 					} else {
 						ch.instrumentIndex = ch.delayedNote.Instrument - 1
-						ch.setInstrument(player.mod.Instruments[ch.delayedNote.Instrument-1])
+						ch.setInstrument(inst)
 						ch.playing = true
 					}
 				}
@@ -664,7 +767,11 @@ func (player *Player) Tick() error {
 				// pattern table, with the arguments xxxx*10+yyyy specifying the line within
 				// that pattern to start playing at.  Note that this is NOT xxxx*16+yyyy.
 				player.patternBreak = (note.EffectData>>4)*10 + note.EffectData&0xf
-				player.row = 64
+				if player.patternBreak >= rowsPerPattern {
+					// ProTracker treats out of range rows as row 0.
+					player.patternBreak = 0
+				}
+				player.row = rowsPerPattern
 			case fxExtendedEffects:
 				switch note.EffectData >> 4 {
 				default:
@@ -754,6 +861,10 @@ func (player *Player) Tick() error {
 						}
 						if ch.loopCount != 0 {
 							// TODO: delay setting row until end of current row
+							// Rows inside the loop are replayed intentionally.
+							for r := ch.loopStart; r <= player.row; r++ {
+								player.visited[player.patternIndex] &^= uint64(1) << uint(r)
+							}
 							player.row = ch.loopStart - 1
 						}
 					}
@@ -798,6 +909,10 @@ func (player *Player) Tick() error {
 					player.delayPattern = note.EffectData & 0xf
 				}
 			case fxSetSpeed:
+				// F00 stops the song in ProTracker.
+				if note.EffectData == 0 {
+					return player.endOfSong()
+				}
 				if note.EffectData < 32 {
 					if err := player.SetSpeed(note.EffectData); err != nil {
 						return err
@@ -833,7 +948,10 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	if len(samplesOut) != 2 {
 		return 0, fmt.Errorf("gomod: expected 2 output buffer, got %d", len(samplesOut))
 	}
-	if player.patternIndex >= len(player.mod.PatternTable) {
+	if len(samplesOut[0]) != len(samplesOut[1]) {
+		return 0, fmt.Errorf("gomod: output buffer lengths differ: %d and %d", len(samplesOut[0]), len(samplesOut[1]))
+	}
+	if player.ended || player.patternIndex >= len(player.mod.PatternTable) {
 		return 0, ErrEndOfSong
 	}
 	// Mix gain normalizes assuming half the channels contribute to each side,
@@ -984,15 +1102,15 @@ func (ch *channel) setInstrument(inst *Instrument) {
 
 func (player *Player) playNote(ch *channel, note Note) {
 	hasTonePortamento := note.EffectCmd == fxTonePortamento || note.EffectCmd == fxTonePortamentoVolumeSlide
-	if note.Instrument != 0 {
+	if inst := player.instrumentForNote(note.Instrument); inst != nil {
 		ch.ptSampleOffset = 0
 		if (note.Period == 0 || (hasTonePortamento && note.Period != 0)) && ch.playing {
-			ch.nextInstrument = player.mod.Instruments[note.Instrument-1]
+			ch.nextInstrument = inst
 			ch.volume = ch.nextInstrument.Volume
 			ch.finetune = ch.nextInstrument.Finetune
 		} else {
 			ch.instrumentIndex = note.Instrument - 1
-			ch.setInstrument(player.mod.Instruments[note.Instrument-1])
+			ch.setInstrument(inst)
 			ch.playing = true
 		}
 	}

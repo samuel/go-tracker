@@ -18,7 +18,7 @@ var (
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, max 2 (default 1)")
 	flagPan           = flag.Int("pan", 128, "Default pan position (0 to 256)")
-	flagStart         = flag.Int("start", 0, "Pattern at which to start playback")
+	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
 
@@ -66,7 +66,9 @@ func main() {
 	}
 
 	if *flagStart != 0 {
-		player.Seek(*flagStart, 0)
+		if err := player.Seek(*flagStart, 0); err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	if *flagOutPath != "" {

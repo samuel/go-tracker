@@ -47,10 +47,16 @@ type Instrument struct {
 	Upsampling   int
 }
 
-// DecodeMod reads a Mod file from the provided reader. It optionally upsamples (oversamples) the instruments.
-// if upsamples <= 1 then no oversampling is done. If an error is encountered then the mod may still be returned
-// but is not guaranteed to be complete.
+// DecodeMod reads a Mod file from the provided reader. It optionally upsamples (oversamples) the instruments
+// by a ratio of 1 or 2. A ratio of 0 is treated as 1. If an error is encountered then the mod may still be
+// returned but is not guaranteed to be complete.
 func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
+	if upsample == 0 {
+		upsample = 1
+	}
+	if upsample != 1 && upsample != 2 {
+		return nil, fmt.Errorf("mod: unsupported upsample ratio %d", upsample)
+	}
 	buf := make([]byte, 4096)
 
 	// Read 4 character initials to determine format
@@ -104,6 +110,9 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	case "CD81":
 		nChannels = 8
 	}
+	if nChannels < 1 {
+		return nil, fmt.Errorf("mod: invalid channel count in type %q", typ)
+	}
 
 	mod := &Mod{
 		Type:         typ,
@@ -121,6 +130,9 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 
 	// Read sample info (not data, that's after the patterns)
 
+	// Soundtracker (15 sample) files store the repeat start in bytes and never play the data
+	// before it, so that data is skipped when reading the sample.
+	skips := make([]int, nSamples)
 	maxSampleLength := cap(buf)
 	for i := 0; i < nSamples; i++ {
 		if _, err := io.ReadFull(rd, buf[:30]); err != nil {
@@ -131,17 +143,31 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			Length:       (int(buf[22])<<8 | int(buf[23])) * 2,
 			Finetune:     int(buf[24] & 0xf),
 			Volume:       int(buf[25]),
-			RepeatStart:  (int(buf[26])<<8 | int(buf[27])) * 2,
+			RepeatStart:  int(buf[26])<<8 | int(buf[27]),
 			RepeatLength: (int(buf[28])<<8 | int(buf[29])) * 2,
 			Upsampling:   upsample,
 		}
 		if instrument.Finetune > 7 {
 			instrument.Finetune -= 16
 		}
-		mod.Instruments = append(mod.Instruments, instrument)
-		if instrument.Length > maxSampleLength {
-			maxSampleLength = instrument.Length
+		instrument.Volume = min(instrument.Volume, 64)
+		if nSamples == 15 {
+			if instrument.RepeatStart < instrument.Length {
+				skips[i] = instrument.RepeatStart
+				instrument.Length -= instrument.RepeatStart
+				instrument.RepeatStart = 0
+			}
+		} else {
+			instrument.RepeatStart *= 2
 		}
+		if instrument.RepeatStart >= instrument.Length {
+			instrument.RepeatStart = 0
+			instrument.RepeatLength = 0
+		} else if instrument.RepeatStart+instrument.RepeatLength > instrument.Length {
+			instrument.RepeatLength = instrument.Length - instrument.RepeatStart
+		}
+		mod.Instruments = append(mod.Instruments, instrument)
+		maxSampleLength = max(maxSampleLength, skips[i]+instrument.Length)
 	}
 
 	initials := 0
@@ -161,13 +187,16 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		mod.PatternTable[i] = int(buf[2+i])
 	}
 
-	// Find highest pattern number, giving the number of patterns
+	// Find highest pattern number, giving the number of patterns. All 128 entries are
+	// scanned since unused entries may reference stored patterns. Values above 0x7F
+	// are garbage and end the scan.
 
 	nPatterns := 0
-	for _, p := range mod.PatternTable {
-		if p > nPatterns {
-			nPatterns = p
+	for _, p := range buf[2:130] {
+		if p > 0x7f {
+			break
 		}
+		nPatterns = max(nPatterns, int(p))
 	}
 	nPatterns++
 
@@ -207,34 +236,27 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		if instrument.Length == 0 {
 			continue
 		}
-		if _, err := io.ReadFull(rd, buf[:instrument.Length]); err != nil {
+		skip := skips[instrumentIndex]
+		if _, err := io.ReadFull(rd, buf[:skip+instrument.Length]); err != nil {
 			return mod, fmt.Errorf("mod: instrument %d read failed: %w", instrumentIndex, err)
 		}
-		if upsample <= 1 {
+		data := buf[skip : skip+instrument.Length]
+		if upsample == 1 {
 			instrument.Sample = make([]float32, instrument.Length)
-			encoding.I8ToF32(instrument.Sample, buf[:instrument.Length])
+			encoding.I8ToF32(instrument.Sample, data)
 			dsp.VScale(instrument.Sample, instrument.Sample, 1.0/128.0)
 		} else {
 			temp := make([]float32, instrument.Length*upsample)
-			encoding.I8ToF32(temp, buf[:instrument.Length])
+			encoding.I8ToF32(temp, data)
 			dsp.VScale(temp, temp, 1.0/128.0)
 			zeroStufff32(temp[:instrument.Length], temp, upsample)
 			instrument.Sample = make([]float32, instrument.Length*upsample)
 			for i := range temp {
 				sum := 0.0
-				if upsample == 2 {
-					for k, c := range lowPassFilterQuarterCoeff {
-						j := i - k + len(lowPassFilterQuarterCoeff)/2
-						if j >= 0 && j < len(temp) {
-							sum += float64(temp[j]) * c
-						}
-					}
-				} else {
-					for k, c := range lowPassFilterEighthCoeff {
-						j := i - k + len(lowPassFilterEighthCoeff)/2
-						if j >= 0 && j < len(temp) {
-							sum += float64(temp[j]) * c
-						}
+				for k, c := range lowPassFilterQuarterCoeff {
+					j := i - k + len(lowPassFilterQuarterCoeff)/2
+					if j >= 0 && j < len(temp) {
+						sum += float64(temp[j]) * c
 					}
 				}
 				instrument.Sample[i] = float32(sum)
