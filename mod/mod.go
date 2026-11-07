@@ -35,7 +35,7 @@ type Mod struct {
 
 type Instrument struct {
 	Name     string
-	Length   int // in words
+	Length   int // in samples
 	Finetune int // -8 to 7
 	// Volume is the linear
 	// difference between sound intensities. 64 is full volume, and

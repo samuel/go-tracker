@@ -78,32 +78,32 @@ func TestArpeggioTiming(t *testing.T) {
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	if p.channels[0].period != 428 {
-		t.Errorf("Tick 0: expected period 428, got %d", p.channels[0].period)
+	if p.channels[0].outPeriod != 428 {
+		t.Errorf("Tick 0: expected period 428, got %d", p.channels[0].outPeriod)
 	}
 
 	// Tick 1
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	if p.channels[0].period != 339 { // C-2 + 4 semitones = E-2. Period for E-2 is 339.
-		t.Errorf("Tick 1: expected period 339, got %d", p.channels[0].period)
+	if p.channels[0].outPeriod != 339 { // C-2 + 4 semitones = E-2. Period for E-2 is 339.
+		t.Errorf("Tick 1: expected period 339, got %d", p.channels[0].outPeriod)
 	}
 
 	// Tick 2
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	if p.channels[0].period != 285 { // C-2 + 7 semitones = G-2. Period for G-2 is 285.
-		t.Errorf("Tick 2: expected period 285, got %d", p.channels[0].period)
+	if p.channels[0].outPeriod != 285 { // C-2 + 7 semitones = G-2. Period for G-2 is 285.
+		t.Errorf("Tick 2: expected period 285, got %d", p.channels[0].outPeriod)
 	}
 
 	// Tick 3
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	if p.channels[0].period != 428 {
-		t.Errorf("Tick 3: expected period 428, got %d", p.channels[0].period)
+	if p.channels[0].outPeriod != 428 {
+		t.Errorf("Tick 3: expected period 428, got %d", p.channels[0].outPeriod)
 	}
 }
 
@@ -126,7 +126,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	p.channels[0].sampleOffset = 10.0
+	p.channels[0].pos = 10.0
 
 	// Row 1
 	for range 6 {
@@ -135,7 +135,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 		}
 	}
 
-	if p.channels[0].sampleOffset == 0 {
+	if p.channels[0].pos == 0 {
 		t.Errorf("Row 1: sample offset was reset, but should have continued for Tone Portamento")
 	}
 }
@@ -175,14 +175,14 @@ func TestNewPlayerOptions(t *testing.T) {
 	m := testMod(1, []*Instrument{testInstrument()}, nil)
 	opts := &PlayerOptions{NoGainLimit: true, Loop: true}
 	p := newTestPlayer(t, m, opts)
-	if opts.DefaultPan != 0 {
-		t.Errorf("caller options modified: DefaultPan = %d", opts.DefaultPan)
+	if opts.DefaultPan != nil {
+		t.Errorf("caller options modified: DefaultPan = %d", *opts.DefaultPan)
 	}
 	if !p.opts.NoGainLimit || !p.opts.Loop {
 		t.Errorf("options not stored: %+v", p.opts)
 	}
-	if p.opts.DefaultPan != defaultPan {
-		t.Errorf("DefaultPan = %d, want %d", p.opts.DefaultPan, defaultPan)
+	if *p.opts.DefaultPan != defaultPan {
+		t.Errorf("DefaultPan = %d, want %d", *p.opts.DefaultPan, defaultPan)
 	}
 }
 
@@ -340,7 +340,7 @@ func TestSeek(t *testing.T) {
 		if err := p.Tick(); err != nil {
 			t.Fatal(err)
 		}
-		if got := [2]int{p.patternIndex, p.row}; got != pos {
+		if got := [2]int{p.playPosition, p.playRow}; got != pos {
 			t.Errorf("after Seek(%d, %d) playing %v", pos[0], pos[1], got)
 		}
 	}

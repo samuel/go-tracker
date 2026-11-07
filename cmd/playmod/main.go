@@ -17,7 +17,7 @@ var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, max 2 (default 1)")
-	flagPan           = flag.Int("pan", 128, "Default pan position (0 to 256)")
+	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256 (hard left and right)")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
@@ -49,7 +49,7 @@ func main() {
 	}
 
 	playerOpt := &mod.PlayerOptions{
-		DefaultPan:    *flagPan,
+		DefaultPan:    flagPan,
 		Interpolation: interp,
 	}
 	// if *flagOutPath != "" {

@@ -50,6 +50,14 @@ func renderOpenMPTCase(t *testing.T, p *Player) (left, right []float32) {
 	return nil, nil
 }
 
+func rms(samples []float32) float64 {
+	var sum float64
+	for _, s := range samples {
+		sum += float64(s) * float64(s)
+	}
+	return math.Sqrt(sum / float64(max(len(samples), 1)))
+}
+
 func peak(samples []float32) float64 {
 	var p float64
 	for _, s := range samples {
@@ -178,5 +186,39 @@ func TestOpenMPTPTInstrVolume(t *testing.T) {
 	left, _ = renderOpenMPTCase(t, p)
 	if pk := peak(left); pk < 0.1 {
 		t.Errorf("channel 0 alone: left channel peak = %.4f, want audible", pk)
+	}
+}
+
+// TestOpenMPTDelayBreak: with EEx and Dxx on the same row, the break's target row is skipped.
+func TestOpenMPTDelayBreak(t *testing.T) {
+	p, err := NewPlayer(loadOpenMPTCase(t, "DelayBreak.mod"), openMPTSampleRate, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tickRows(p, 100000)
+	if !errors.Is(err, ErrEndOfSong) {
+		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	}
+	want := [][2]int{{0, 0}, {0, 1}, {1, 1}, {1, 2}, {1, 3}}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows = %v, want %v", rows, want)
+	}
+}
+
+// TestOpenMPTPTOffset: ProTracker adds the 9xx offset twice. The left channel plays the
+// effect and the right channel the expected result, so with hard panning they match.
+func TestOpenMPTPTOffset(t *testing.T) {
+	pan := panningRange
+	p, err := NewPlayer(loadOpenMPTCase(t, "ptoffset.mod"), openMPTSampleRate, &PlayerOptions{DefaultPan: &pan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, right := renderOpenMPTCase(t, p)
+	diff := make([]float32, len(left))
+	for i := range left {
+		diff[i] = left[i] - right[i]
+	}
+	if d, ref := rms(diff), rms(right); d > 0.01*ref {
+		t.Errorf("RMS of left minus right = %.4f, want under 1%% of the right channel's %.4f", d, ref)
 	}
 }

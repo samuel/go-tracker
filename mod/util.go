@@ -153,33 +153,6 @@ func zeroStufff32(input, output []float32, ratio int) {
 	}
 }
 
-// lfoSineTable is the 64-entry ProTracker sine LFO table. Values are in [-255, 255].
-var lfoSineTable = [64]int{
-	0, 24, 49, 74, 97, 120, 141, 161, 180, 197, 212, 224,
-	235, 244, 250, 253, 255, 253, 250, 244, 235, 224, 212, 197,
-	180, 161, 141, 120, 97, 74, 49, 24, 0, -24, -49, -74,
-	-97, -120, -141, -161, -180, -197, -212, -224, -235, -244, -250, -253,
-	-255, -253, -250, -244, -235, -224, -212, -197, -180, -161, -141, -120,
-	-97, -74, -49, -24,
-}
-
-// lfoValue returns the LFO output for the given integer phase (0–63) and waveform type.
-// Waveform: 0=sine, 1=ramp-down, 2=square, 3=random (not implemented, falls back to sine).
-// Bit 2 of waveform is the "no phase retrig" flag and is masked out.
-func lfoValue(phase, waveform int) int {
-	switch waveform & 3 {
-	case 1: // ramp down: 255 at phase 0, falling to -249 at phase 63
-		return 255 - (phase << 3)
-	case 2: // square
-		if phase < 32 {
-			return 255
-		}
-		return -255
-	default: // sine (also used for random waveform type 3 as fallback)
-		return lfoSineTable[phase]
-	}
-}
-
 // ptPeriodTable is the ProTracker V2.1A period table.
 // 16 finetune rows × 36 notes (C-1 to B-3).
 // Row indices: 0–7 = finetune +0 to +7, 8–15 = finetune −8 to −1.
@@ -208,46 +181,4 @@ func ptFinetuneRowIndex(finetune int) int {
 		return finetune
 	}
 	return 16 + finetune // −8 → 8, −1 → 15
-}
-
-// ptNoteIndexForPeriod returns the ProTracker note index (0–35, C-1 to B-3) that
-// most closely matches the given Amiga period, or -1 if the period is clearly
-// outside the ProTracker 3-octave range.
-func ptNoteIndexForPeriod(period int) int {
-	if period < 100 || period > 920 {
-		return -1
-	}
-	best, bestDiff := 0, 1<<30
-	for i, p := range ptPeriodTable[0] {
-		d := p - period
-		if d < 0 {
-			d = -d
-		}
-		if d < bestDiff {
-			bestDiff = d
-			best = i
-		}
-	}
-	return best
-}
-
-// ptPeriodForNote returns the Amiga period for the given ProTracker note index (0–35)
-// and finetune (−8 to +7).
-func ptPeriodForNote(noteIdx, finetune int) int {
-	if noteIdx < 0 {
-		noteIdx = 0
-	} else if noteIdx >= 36 {
-		noteIdx = 35
-	}
-	return ptPeriodTable[ptFinetuneRowIndex(finetune)][noteIdx]
-}
-
-// ptPeriodMin returns the minimum Amiga period (highest pitch, B-3) for a finetune value.
-func ptPeriodMin(finetune int) int {
-	return ptPeriodTable[ptFinetuneRowIndex(finetune)][35]
-}
-
-// ptPeriodMax returns the maximum Amiga period (lowest pitch, C-1) for a finetune value.
-func ptPeriodMax(finetune int) int {
-	return ptPeriodTable[ptFinetuneRowIndex(finetune)][0]
 }
