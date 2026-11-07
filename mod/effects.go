@@ -134,6 +134,7 @@ func (ch *channel) trigger() {
 	ch.sample = ch.instrument.Sample
 	ch.pos = float64(ch.start)
 	ch.posEnd = float64(ch.end)
+	ch.looping = false
 	ch.playing = ch.end > ch.start
 	ch.updateLoop()
 }
@@ -144,18 +145,29 @@ func (ch *channel) updateLoop() {
 	if ch.instrument == nil {
 		return
 	}
-	ch.loopSample = nil
+	var loopSample []float32
+	var loopStart, loopEnd int
 	if ch.instrument.looped() {
-		ch.loopSample = ch.instrument.Sample
-		ch.loopStart = ch.instrument.RepeatStart
-		ch.loopEnd = ch.instrument.RepeatStart + ch.instrument.RepeatLength
+		loopSample = ch.instrument.Sample
+		loopStart = ch.instrument.RepeatStart
+		loopEnd = ch.instrument.RepeatStart + ch.instrument.RepeatLength
 	}
+	if ch.looping && (!sameSlice(loopSample, ch.loopSample) || loopStart != ch.loopStart || loopEnd != ch.loopEnd) {
+		// The playing range is now the old loop, which plays once more.
+		ch.looping = false
+	}
+	ch.loopSample, ch.loopStart, ch.loopEnd = loopSample, loopStart, loopEnd
 	if ch.triggered && !ch.playing && ch.loopSample != nil {
 		ch.sample = ch.loopSample
 		ch.pos = float64(ch.loopStart)
 		ch.posEnd = float64(ch.loopEnd)
+		ch.looping = true
 		ch.playing = true
 	}
+}
+
+func sameSlice(a, b []float32) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // advance moves the playback position by one output sample, continuing into the loop
@@ -177,6 +189,7 @@ func (ch *channel) advance() {
 	ch.sample = ch.loopSample
 	ch.pos = float64(ch.loopStart) + over
 	ch.posEnd = float64(ch.loopEnd)
+	ch.looping = true
 }
 
 // checkMoreEffects applies the effects that only run when a row is read.

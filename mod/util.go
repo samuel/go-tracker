@@ -21,7 +21,7 @@ const (
 	sincHalf   = sincTaps / 2
 	sincPhases = 512   // number of polyphase sub-sample phases
 	sincBeta   = 6.0   // Kaiser window shape parameter (~80 dB stopband)
-	sincCutoff = 0.454 // normalised cutoff (1.0 = Nyquist)
+	sincCutoff = 0.454 // cutoff in cycles per sample (0.5 = Nyquist)
 )
 
 var (

@@ -42,6 +42,8 @@ type Engine struct {
 	ringBuf  [nChannels][]float32
 	writePos atomic.Int64 // total frames committed to the ring buffer
 	readPos  atomic.Int64 // total frames consumed from the ring buffer
+	// sourceDone is set when the source returns an error, after its last frames are committed.
+	sourceDone atomic.Bool
 
 	// stagingBuf is pre-allocated once and reused by the render goroutine so
 	// that the hot render path makes zero heap allocations.
@@ -84,6 +86,9 @@ func (e *Engine) Read(p []byte) (int, error) {
 				frames = avail
 			}
 			break
+		}
+		if e.sourceDone.Load() && e.writePos.Load() == e.readPos.Load() {
+			return 0, io.EOF
 		}
 		select {
 		case <-e.stopRender:
@@ -138,6 +143,7 @@ func (e *Engine) runRender() {
 			e.writePos.Add(int64(n))
 		}
 		if err != nil {
+			e.sourceDone.Store(true)
 			select {
 			case e.errChan <- err:
 			default:
@@ -163,6 +169,20 @@ func (e *Engine) Start() error {
 	go e.runRender()
 	e.player.Play()
 	return nil
+}
+
+// Drained returns a channel that is closed once the source has ended and all of its
+// audio has been played.
+func (e *Engine) Drained() <-chan struct{} {
+	ch := make(chan struct{})
+	player := e.player
+	go func() {
+		defer close(ch)
+		for player.IsPlaying() {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	return ch
 }
 
 func (e *Engine) Stop() {

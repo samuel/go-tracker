@@ -253,8 +253,8 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			instrument.Sample = make([]float32, instrument.Length*upsample)
 			for i := range temp {
 				sum := 0.0
-				for k, c := range lowPassFilterQuarterCoeff {
-					j := i - k + len(lowPassFilterQuarterCoeff)/2
+				for k, c := range oversampleFilter {
+					j := i - k + len(oversampleFilter)/2
 					if j >= 0 && j < len(temp) {
 						sum += float64(temp[j]) * c
 					}

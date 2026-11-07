@@ -16,31 +16,57 @@ import (
 var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
-	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, max 2 (default 1)")
+	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
 	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256 (hard left and right)")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
 
+// renderFrames is the number of frames rendered per chunk when writing a WAV file.
+const renderFrames = 4096
+
 func main() {
 	log.SetFlags(0)
+	flag.Usage = func() {
+		//nolint:errcheck // usage text, nothing to do on failure
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.mod\n", os.Args[0])
+		flag.PrintDefaults()
+	}
 	flag.Parse()
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
 
+func run() error {
+	if flag.NArg() != 1 {
+		flag.Usage()
+		os.Exit(2)
+	}
 	interp, ok := mod.InterpolationFromName[*flagInterpolation]
 	if !ok {
-		log.Fatalf("Unknown interpolation: %s\n", *flagInterpolation)
+		return fmt.Errorf("unknown interpolation: %s", *flagInterpolation)
+	}
+	if *flagOversample != 1 && *flagOversample != 2 {
+		return fmt.Errorf("-oversample must be 1 or 2, got %d", *flagOversample)
+	}
+	if *flagPan < 0 || *flagPan > 256 {
+		return fmt.Errorf("-pan must be from 0 to 256, got %d", *flagPan)
+	}
+	if *flagStart < 0 {
+		return fmt.Errorf("-start must not be negative, got %d", *flagStart)
 	}
 
 	file, err := os.Open(flag.Arg(0))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	//nolint:errcheck // reading only, don't care about the error
 	defer file.Close()
 
 	modSong, err := mod.DecodeMod(file, *flagOversample)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	fmt.Printf("%2s %-25s %-8s\n", "#", "Name", "Finetune")
@@ -48,16 +74,12 @@ func main() {
 		fmt.Printf("%2d %-25s %-8d\n", i, inst.Name, inst.Finetune)
 	}
 
-	playerOpt := &mod.PlayerOptions{
+	player, err := mod.NewPlayer(modSong, outputSampleRate, &mod.PlayerOptions{
 		DefaultPan:    flagPan,
 		Interpolation: interp,
-	}
-	// if *flagOutPath != "" {
-	// 	playerOpt.NoGainLimit = true
-	// }
-	player, err := mod.NewPlayer(modSong, outputSampleRate, playerOpt)
+	})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if *flagVerbose {
 		player.SetLogger(func(m string, a ...any) {
@@ -67,69 +89,80 @@ func main() {
 
 	if *flagStart != 0 {
 		if err := player.Seek(*flagStart, 0); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
 
 	if *flagOutPath != "" {
-		f, err := os.Create(*flagOutPath)
-		if err != nil {
-			log.Fatalf("Failed to create file '%s': %s", *flagOutPath, err)
-		}
-		w, err := wave.NewWriter(f, wave.Format{
-			SampleType:    wave.SampleTypePCM,
-			Channels:      2,
-			SampleRate:    outputSampleRate,
-			BitsPerSample: 16,
-		})
-		if err != nil {
-			log.Fatal(err)
-		}
-
-		buf := [][]float32{
-			make([]float32, outputSampleRate*256),
-			make([]float32, outputSampleRate*256),
-		}
-		i16Buf := make([]int16, outputSampleRate*256*2)
-		for {
-			n, err := player.Process(buf)
-
-			if n != 0 {
-				i16Buf = i16Buf[:0]
-				for i := range n {
-					for _, b := range buf {
-						s := b[i]
-						if s < -1.0 {
-							s = -1.0
-						} else if s > 1.0 {
-							s = 1.0
-						}
-						i16Buf = append(i16Buf, int16(s*32767))
-					}
-				}
-				if err := w.WriteI16(i16Buf); err != nil {
-					log.Fatal(err)
-				}
-			}
-
-			if errors.Is(err, mod.ErrEndOfSong) {
-				break
-			} else if err != nil {
-				log.Fatal(err)
-			}
-		}
-		if err := w.Close(); err != nil {
-			log.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			log.Fatal(err)
-		}
-		return
+		return writeWAV(player, *flagOutPath)
 	}
+	return play(player)
+}
 
+// writeWAV renders the song to a 16-bit stereo WAV file.
+func writeWAV(player *mod.Player, path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("failed to create file '%s': %w", path, err)
+	}
+	err = renderWAV(player, f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func renderWAV(player *mod.Player, f *os.File) error {
+	w, err := wave.NewWriter(f, wave.Format{
+		SampleType:    wave.SampleTypePCM,
+		Channels:      2,
+		SampleRate:    outputSampleRate,
+		BitsPerSample: 16,
+	})
+	if err != nil {
+		return err
+	}
+	err = renderSamples(player, w)
+	// Close writes the header, so the file stays valid when rendering fails.
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+func renderSamples(player *mod.Player, w *wave.Writer) error {
+	buf := [][]float32{
+		make([]float32, renderFrames),
+		make([]float32, renderFrames),
+	}
+	i16Buf := make([]int16, 0, renderFrames*2)
+	for {
+		n, err := player.Process(buf)
+		if n != 0 {
+			i16Buf = i16Buf[:0]
+			for i := range n {
+				for _, b := range buf {
+					s := min(max(b[i], -1), 1)
+					i16Buf = append(i16Buf, int16(s*32767))
+				}
+			}
+			if err := w.WriteI16(i16Buf); err != nil {
+				return err
+			}
+		}
+		if errors.Is(err, mod.ErrEndOfSong) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
+}
+
+// play streams the song to the default audio device until it ends or SIGINT.
+func play(player *mod.Player) error {
 	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer engine.Stop()
 
@@ -138,10 +171,15 @@ func main() {
 	select {
 	case err := <-engine.errChan:
 		if !errors.Is(err, mod.ErrEndOfSong) {
-			engine.Stop()
-			log.Fatal(err)
+			return err
 		}
 	case <-sigCh:
-		// println("stop signal")
+		return nil
 	}
+	// Let the buffered audio finish playing.
+	select {
+	case <-engine.Drained():
+	case <-sigCh:
+	}
+	return nil
 }

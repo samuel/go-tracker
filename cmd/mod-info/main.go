@@ -15,38 +15,54 @@ import (
 	"github.com/samuel/gomod/mod"
 )
 
-func walkZIP(r io.ReaderAt, size int64) error {
+const (
+	// maxMemberSize is the largest archive member read.
+	maxMemberSize = 64 << 20
+	// maxZIPDepth is how deeply ZIP files nested in ZIP files are read.
+	maxZIPDepth = 4
+)
+
+func walkZIP(r io.ReaderAt, size int64, depth int) error {
+	if depth > maxZIPDepth {
+		return fmt.Errorf("ZIP files nested more than %d deep", maxZIPDepth)
+	}
 	zr, err := zip.NewReader(r, size)
 	if err != nil {
 		return err
 	}
 	for _, f := range zr.File {
-		_ = f.Name
 		ext := strings.ToLower(filepath.Ext(f.Name))
-		switch ext {
-		case ".zip", ".mod":
-			rc, err := f.Open()
-			if err != nil {
-				return err
-			}
-			r, err := bufferReader(rc, int64(f.UncompressedSize64))
-			if err != nil {
-				_ = rc.Close()
-				return err
-			}
-			if err := rc.Close(); err != nil {
-				return err
-			}
-			if ext == ".mod" {
-				if err := printModInfoFromReader(f.Name, r); err != nil {
-					fmt.Printf("%s: %s\n", f.Name, err)
-				}
-			} else {
-				if err := walkZIP(r, int64(f.UncompressedSize64)); err != nil {
-					return err
-				}
-			}
+		if ext != ".zip" && ext != ".mod" {
+			continue
 		}
+		if err := walkZIPMember(f, ext, depth); err != nil {
+			return fmt.Errorf("%s: %w", f.Name, err)
+		}
+	}
+	return nil
+}
+
+func walkZIPMember(f *zip.File, ext string, depth int) error {
+	if f.UncompressedSize64 > maxMemberSize {
+		return fmt.Errorf("size %d is over the limit of %d bytes", f.UncompressedSize64, maxMemberSize)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return err
+	}
+	r, err := bufferReader(rc, int64(f.UncompressedSize64))
+	// Read-only, so a close error can't affect the scan.
+	_ = rc.Close()
+	if err != nil {
+		return err
+	}
+	//nolint:errcheck // read-only temp file, already removed
+	defer r.Close()
+	if ext == ".zip" {
+		return walkZIP(r, int64(f.UncompressedSize64), depth+1)
+	}
+	if err := printModInfoFromReader(f.Name, r); err != nil {
+		fmt.Printf("%s: %s\n", f.Name, err)
 	}
 	return nil
 }
@@ -59,11 +75,17 @@ type bufferedReader struct {
 	c io.Closer
 }
 
+// bufferReader reads size bytes from r into memory, or into a temporary file when large.
 func bufferReader(r io.Reader, size int64) (*bufferedReader, error) {
+	// Read one byte more than expected to detect a size mismatch.
+	r = io.LimitReader(r, size+1)
 	if size < 128*1024 {
 		b, err := io.ReadAll(r)
 		if err != nil {
 			return nil, fmt.Errorf("bufferedReader readall: %w", err)
+		}
+		if int64(len(b)) != size {
+			return nil, fmt.Errorf("bufferedReader expected %d bytes instead of %d", size, len(b))
 		}
 		return &bufferedReader{
 			r: bytes.NewReader(b),
@@ -94,6 +116,14 @@ func bufferReader(r io.Reader, size int64) (*bufferedReader, error) {
 	}, nil
 }
 
+// Close releases the temporary file, if any.
+func (br *bufferedReader) Close() error {
+	if br.c == nil {
+		return nil
+	}
+	return br.c.Close()
+}
+
 func (br *bufferedReader) Read(p []byte) (n int, err error) {
 	return br.r.Read(p)
 }
@@ -107,6 +137,12 @@ func (br *bufferedReader) Seek(offset int64, whence int) (int64, error) {
 }
 
 func main() {
+	log.SetFlags(0)
+	if len(os.Args) != 2 {
+		fmt.Fprintf(os.Stderr, "usage: %s path\n", os.Args[0])
+		fmt.Fprintln(os.Stderr, "Prints information about MOD files in path, including inside ZIP files.")
+		os.Exit(2)
+	}
 	if err := filepath.Walk(os.Args[1], func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -118,11 +154,11 @@ func main() {
 			if err != nil {
 				return err
 			}
-			err = walkZIP(f, info.Size())
+			err = walkZIP(f, info.Size(), 1)
 			// Read-only, so a close error can't affect the scan.
 			_ = f.Close()
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: %w", path, err)
 			}
 		case ".mod":
 			f, err := os.Open(path)
@@ -152,7 +188,7 @@ func printModInfoFromReader(path string, r io.ReadSeeker) error {
 }
 
 func printModInfo(path string, m *mod.Mod) {
-	fmt.Printf("%-25s %4s %-20s %2d channels %2d instruments %3d patterns", filepath.Base(path), m.Type, m.Name, m.ChannelCount, len(m.Instruments), len(m.PatternTable))
+	fmt.Printf("%-25s %4s %-20s %2d channels %2d instruments %3d patterns %3d positions", filepath.Base(path), m.Type, m.Name, m.ChannelCount, len(m.Instruments), len(m.Patterns), len(m.PatternTable))
 	var effects []byte
 	for _, rows := range m.Patterns {
 		for _, channels := range rows {

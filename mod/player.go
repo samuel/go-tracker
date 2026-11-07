@@ -51,6 +51,7 @@ type channel struct {
 	loopSample  []float32
 	loopStart   int
 	loopEnd     int
+	looping     bool // the current range is the loop
 	playing     bool
 	triggered   bool // a note has started on this channel
 	outPeriod   int
@@ -59,20 +60,18 @@ type channel struct {
 	panning     int
 
 	// Effect state.
-	wantedPeriod  int
-	portaUp       bool // tone portamento direction
-	portaSpeed    int
-	glissando     bool
-	vibratoCmd    int
-	vibratoPos    int
-	tremoloCmd    int
-	tremoloPos    int
-	waveControl   int // vibrato waveform in the low nibble, tremolo in the high nibble
-	offsetParam   int
-	loopRow       int
-	loopCount     int
-	sincCoeffs    [sincTaps]float32 // anti-aliasing FIR for downsampling, recomputed on delta change
-	sincLastDelta float64           // sampleDelta used to build sincCoeffs
+	wantedPeriod int
+	portaUp      bool // tone portamento direction
+	portaSpeed   int
+	glissando    bool
+	vibratoCmd   int
+	vibratoPos   int
+	tremoloCmd   int
+	tremoloPos   int
+	waveControl  int // vibrato waveform in the low nibble, tremolo in the high nibble
+	offsetParam  int
+	loopRow      int
+	loopCount    int
 }
 
 type LoggerFunc func(string, ...any)
@@ -470,61 +469,72 @@ func (player *Player) Process(samplesOut [][]float32) (int, error) {
 	return len(samplesOut[0]), nil
 }
 
-// interpolate returns the channel's sample value at its current position.
+// interpolate returns the channel's sample value at its current position. Points past the end
+// of the current range come from the loop, and points before the start of a playing loop wrap
+// to its end. Points outside the sample are silent.
 func (player *Player) interpolate(ch *channel) float32 {
-	sample := ch.sample
+	fl := math.Floor(ch.pos)
+	n := int(fl)
+	frac := ch.pos - fl
 	switch player.interpolation {
 	case ZeroHold:
-		if off := int(ch.pos + 0.5); off < len(sample) {
-			return sample[off]
-		}
-		return 0
+		return ch.at(int(math.Floor(ch.pos + 0.5)))
 	case Hermite: // 4-point, 3rd-order Hermite (x-form)
-		return dsp.Hermite4p3o(sample, float32(ch.pos))
+		var buf [4]float32
+		ch.gather(buf[:], n-1)
+		return dsp.Hermite4p3o(buf[:], 1+float32(frac))
 	case Optimal:
-		return dsp.Optimal2x6p5o(sample, float32(ch.pos))
+		var buf [6]float32
+		ch.gather(buf[:], n-2)
+		return dsp.Optimal2x6p5o(buf[:], 2+float32(frac))
 	case Sinc:
+		var buf [sincTaps]float32
+		ch.gather(buf[:], n-(sincHalf-1))
+		phase := min(int(frac*sincPhases), sincPhases-1)
+		coeffs := &sincTable[phase]
+		if ch.sampleDelta > 1 {
+			// Downsampling: lower the cutoff with the decimation ratio.
+			var down [sincTaps]float32
+			sincDownCoeffs(&down, phase, sincCutoff/ch.sampleDelta)
+			coeffs = &down
+		}
 		var samp float32
-		n := int(ch.pos)
-		frac := ch.pos - float64(n)
-		base := n - (sincHalf - 1)
-		if ch.sampleDelta <= 1 {
-			// Upsampling: polyphase table gives exact sub-sample phase.
-			phase := min(max(int(frac*float64(sincPhases)), 0), sincPhases-1)
-			coeffs := &sincTable[phase]
-			for k := range sincTaps {
-				if i := base + k; i >= 0 && i < len(sample) {
-					samp += sample[i] * coeffs[k]
-				}
-			}
-			return samp
-		}
-		// Downsampling: anti-aliased FIR, recomputed lazily on delta change.
-		if ch.sampleDelta != ch.sincLastDelta {
-			ch.updateSincCoeffs(ch.sampleDelta)
-		}
-		// Round to nearest integer for symmetric filter centre.
-		base = int(ch.pos+0.5) - (sincHalf - 1)
-		for k := range sincTaps {
-			if i := base + k; i >= 0 && i < len(sample) {
-				samp += sample[i] * ch.sincCoeffs[k]
-			}
+		for k, c := range coeffs {
+			samp += buf[k] * c
 		}
 		return samp
 	default:
-		return dsp.Linear(sample, float32(ch.pos))
+		var buf [2]float32
+		ch.gather(buf[:], n)
+		return dsp.Linear(buf[:], float32(frac))
 	}
 }
 
-// updateSincCoeffs recomputes the per-channel anti-aliasing FIR for downsampling.
-// fc is scaled by sincCutoff/delta so the cutoff tracks the decimation ratio.
-// Uses a fixed phase (alpha=0) — the constant phase error is inaudible.
-func (ch *channel) updateSincCoeffs(delta float64) {
-	fc := sincCutoff / delta
-	halfLen := float64(sincTaps-1) / 2.0
-	for k := range sincTaps {
-		t := float64(k) - float64(sincHalf-1)
-		ch.sincCoeffs[k] = float32(windowedSincVal(t, fc, sincBeta, halfLen))
+// at returns sample point i of the channel's current range, continuing into the loop.
+func (ch *channel) at(i int) float32 {
+	if end := int(ch.posEnd); i >= end {
+		if ch.loopSample == nil {
+			return 0
+		}
+		return ch.loopSample[ch.loopStart+(i-end)%(ch.loopEnd-ch.loopStart)]
 	}
-	ch.sincLastDelta = delta
+	if ch.looping && i < ch.loopStart {
+		i = ch.loopEnd - 1 - (ch.loopStart-1-i)%(ch.loopEnd-ch.loopStart)
+	}
+	if i < 0 || i >= len(ch.sample) {
+		return 0
+	}
+	return ch.sample[i]
+}
+
+// gather fills buf with the sample points starting at first.
+func (ch *channel) gather(buf []float32, first int) {
+	if first >= 0 && first+len(buf) <= int(ch.posEnd) && first+len(buf) <= len(ch.sample) &&
+		(!ch.looping || first >= ch.loopStart) {
+		copy(buf, ch.sample[first:])
+		return
+	}
+	for k := range buf {
+		buf[k] = ch.at(first + k)
+	}
 }
