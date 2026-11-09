@@ -43,28 +43,26 @@ const (
 
 // Commands, as stored in patterns.
 const (
-	cmdSpeed      = 'A' - 64
-	cmdJump       = 'B' - 64
-	cmdBreak      = 'C' - 64
-	cmdVolSlide   = 'D' - 64
-	cmdPortaDown  = 'E' - 64
-	cmdPortaUp    = 'F' - 64
-	cmdTonePorta  = 'G' - 64
-	cmdVibrato    = 'H' - 64
-	cmdTremor     = 'I' - 64
-	cmdArpeggio   = 'J' - 64
-	cmdVibVol     = 'K' - 64
-	cmdPortaVol   = 'L' - 64
-	cmdOffset     = 'O' - 64
-	cmdRetrig     = 'Q' - 64
-	cmdTremolo    = 'R' - 64
-	cmdSpecial    = 'S' - 64
-	cmdTempo      = 'T' - 64
-	cmdFineVib    = 'U' - 64
-	cmdGlobalVol  = 'V' - 64
-	numCommands   = 27
-	sPatternLoop  = 0xB
-	sPatternDelay = 0xE
+	cmdSpeed     = 'A' - 64
+	cmdJump      = 'B' - 64
+	cmdBreak     = 'C' - 64
+	cmdVolSlide  = 'D' - 64
+	cmdPortaDown = 'E' - 64
+	cmdPortaUp   = 'F' - 64
+	cmdTonePorta = 'G' - 64
+	cmdVibrato   = 'H' - 64
+	cmdTremor    = 'I' - 64
+	cmdArpeggio  = 'J' - 64
+	cmdVibVol    = 'K' - 64
+	cmdPortaVol  = 'L' - 64
+	cmdOffset    = 'O' - 64
+	cmdRetrig    = 'Q' - 64
+	cmdTremolo   = 'R' - 64
+	cmdSpecial   = 'S' - 64
+	cmdTempo     = 'T' - 64
+	cmdFineVib   = 'U' - 64
+	cmdGlobalVol = 'V' - 64
+	numCommands  = 27
 )
 
 // noteSpeeds holds ST3 periods for octave 0, followed by data ST3 reads past the table.
@@ -107,6 +105,13 @@ type channel struct {
 	tremorOn                   bool
 	retrigCount                uint8
 	zeroVolumeRows             uint8
+	// lastVibrato is H, U, and K's memory (alasteff), and lastPorta G and L's (alasteff1).
+	lastVibrato, lastPorta uint8
+	glissando              bool
+	// waveforms holds the vibrato waveform in bits 1–3 and the tremolo waveform in bits 5–7.
+	waveforms      uint8
+	noteCutCount   uint8
+	noteDelayCount uint8
 
 	// mixVolume is the volume after global volume (0–63), and hz the playback rate, 0 when
 	// the channel is paused.
@@ -129,6 +134,10 @@ type Player struct {
 
 	flags          uint16
 	amigaLimits    bool
+	fastVolSlides  bool // ST3.00 volume slides, which also run on tick 0
+	oldVibrato     bool // ST2 vibrato depth
+	stereo         bool
+	separation     float32
 	minPeriod      int16
 	maxPeriod      int16
 	globalVolume   uint8
@@ -147,6 +156,8 @@ type Player struct {
 	breakPattern int
 	startRow     int
 	random       uint16
+	// slideType is set while Kxy (2) or Lxy (1) runs its volume slide.
+	slideType int
 }
 
 // NewPlayer returns a player for the module. A nil DefaultPan option uses the file's
@@ -190,6 +201,8 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		p.speed = m.InitialSpeed
 	}
 	p.amigaLimits = p.flags&FlagAmigaLimits != 0
+	p.fastVolSlides = p.flags&FlagST300Slides != 0 || m.Version == 0x1300
+	p.oldVibrato = p.flags&FlagST2Vibrato != 0
 	p.minPeriod, p.maxPeriod = minPeriod, maxPeriod
 	if p.amigaLimits {
 		p.minPeriod, p.maxPeriod = minAmigaPeriod, maxAmigaPeriod
@@ -197,9 +210,10 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 	p.setGlobalVolume(uint8(m.GlobalVolume))
 
 	stereo, masterVolume := masterVolume(m)
-	separation := float32(1)
+	p.stereo = stereo
+	p.separation = 1
 	if opts.DefaultPan != nil {
-		separation = float32(max(0, min(256, *opts.DefaultPan))) / 256
+		p.separation = float32(max(0, min(256, *opts.DefaultPan))) / 256
 	}
 	if stereo {
 		mx.SetGain(float32(masterVolume) / 128)
@@ -208,9 +222,7 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 	}
 	for i, cs := range m.ChannelSettings {
 		ch := &channel{voice: mx.Voice(i), adlib: cs.AdLib(), active: true}
-		if stereo {
-			ch.pan = (float32(cs.Pan)*2/15 - 1) * separation
-		}
+		p.setPan(ch, float32(cs.Pan)*2/15-1)
 		p.channels = append(p.channels, ch)
 		p.resetChannel(ch)
 	}
@@ -484,14 +496,19 @@ func (p *Player) doNotes() error {
 			ch.vol = uint8(n.Volume)
 		}
 		ch.cmd, ch.info = uint8(n.Command), uint8(n.Info)
-		p.newNote(ch)
+		p.newNote(ch, false)
 	}
 	p.logf("\n")
 	return nil
 }
 
-func (p *Player) newNote(ch *channel) {
+// newNote plays the row's note. A note with a note delay (SDx) waits until the delay calls it
+// with fromDelay set.
+func (p *Player) newNote(ch *channel, fromDelay bool) {
 	ch.active = true
+	if !fromDelay && ch.cmd == cmdSpecial && ch.info&0xF0 == 0xD0 {
+		return
+	}
 	if ch.vol != st3NoVolume && ch.vol > maxChanVolume {
 		ch.vol = maxChanVolume
 	}
@@ -653,6 +670,14 @@ func (p *Player) setPeriod(ch *channel) {
 	ch.hz = st3Clock / uint32(uint16(period))
 }
 
+// setPan sets the channel's pan from -1 to 1, scaled by the separation. Mono modules stay
+// centered.
+func (p *Player) setPan(ch *channel, pan float32) {
+	if p.stereo {
+		ch.pan = pan * p.separation
+	}
+}
+
 func (p *Player) setVolume(ch *channel) {
 	ch.mixVolume = uint8(uint16(uint8(ch.volume)) * p.mixGlobalScale >> 8)
 }
@@ -712,88 +737,5 @@ func (p *Player) doCommands() {
 		if ch.active && ch.cmd > 0 && ch.cmd < numCommands {
 			p.commandTickN(ch)
 		}
-	}
-}
-
-// useLastInfo replaces a zero parameter with the channel's last nonzero one.
-func useLastInfo(ch *channel) {
-	if ch.info == 0 {
-		ch.info = ch.lastInfo
-	}
-}
-
-func (p *Player) commandTick0(ch *channel) {
-	switch ch.cmd {
-	case cmdSpeed:
-		if ch.info > 0 {
-			p.speed = int(ch.info)
-		}
-	case cmdJump:
-		if ch.info == 0xFF {
-			p.breakPattern = 255
-		} else {
-			p.breakPattern = 1
-			p.jumpToOrder = int(ch.info)
-		}
-	case cmdBreak:
-		hi, lo := ch.info>>4, ch.info&0x0F
-		if hi <= 9 && lo <= 9 {
-			p.startRow = int(hi*10 + lo)
-			p.breakPattern = 1
-		}
-	case cmdSpecial:
-		useLastInfo(ch)
-		switch ch.info >> 4 {
-		case sPatternLoop:
-			p.patternLoop(ch)
-		case sPatternDelay:
-			if p.patternDelay == 0 {
-				p.patternDelay = int(ch.info & 0x0F)
-			}
-		}
-	case cmdTempo:
-		p.setTempo(ch.info)
-	}
-}
-
-func (p *Player) commandTickN(ch *channel) {
-	switch ch.cmd {
-	case cmdSpecial:
-		useLastInfo(ch)
-	case cmdGlobalVol:
-		if ch.info <= MaxVolume {
-			p.setGlobalVolume(ch.info)
-		}
-	}
-}
-
-// setTempo sets the tempo. On a Sound Blaster, ST3 ignores tempos of 0x20 and below.
-func (p *Player) setTempo(bpm uint8) {
-	if bpm <= minTempo {
-		return
-	}
-	//nolint:errcheck // bpm is above 0x20
-	p.mixer.SetBPM(int(bpm))
-}
-
-// patternLoop handles SBx: SB0 sets the loop start, and SBx repeats from it x times. All
-// channels share one loop.
-func (p *Player) patternLoop(ch *channel) {
-	if ch.info&0x0F == 0 {
-		p.loopStart = p.row
-		return
-	}
-	if p.loopCount == 0 {
-		p.loopCount = int(ch.info&0x0F) + 1
-		if p.loopStart == -1 {
-			p.loopStart = 0
-		}
-	}
-	if p.loopCount > 1 {
-		p.loopCount--
-		p.jumpToRow = p.loopStart
-	} else {
-		p.loopCount = 0
-		p.loopStart = p.row + 1
 	}
 }

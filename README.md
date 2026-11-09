@@ -2,8 +2,8 @@
 
 A player for module music (tracker) files, written in Go. It plays MOD files (ProTracker and
 compatible variants) and Scream Tracker 3 (S3M) files through the default audio device or
-renders them to WAV. S3M support covers sequencing, note triggering, and tempo and volume
-commands so far; the other effects are ignored.
+renders them to WAV. S3M playback follows Scream Tracker 3.21, including its quirks; AdLib
+instruments are silent.
 
 ## Building
 
