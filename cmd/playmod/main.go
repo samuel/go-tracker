@@ -18,7 +18,7 @@ var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
-	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256 (hard left and right)")
+	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
@@ -30,7 +30,7 @@ func main() {
 	log.SetFlags(0)
 	flag.Usage = func() {
 		//nolint:errcheck // usage text, nothing to do on failure
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.mod\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.{mod,s3m}\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -78,10 +78,13 @@ func run() error {
 		fmt.Printf("%2d %s\n", i+1, name)
 	}
 
-	player, err := song.NewPlayer(outputSampleRate, &mixer.PlayerOptions{
-		DefaultPan:    flagPan,
-		Interpolation: interp,
+	opts := &mixer.PlayerOptions{Interpolation: interp}
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "pan" {
+			opts.DefaultPan = flagPan
+		}
 	})
+	player, err := song.NewPlayer(outputSampleRate, opts)
 	if err != nil {
 		return err
 	}

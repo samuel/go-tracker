@@ -1,7 +1,9 @@
 # gomod
 
 A player for module music (tracker) files, written in Go. It plays MOD files (ProTracker and
-compatible variants) through the default audio device or renders them to WAV.
+compatible variants) and Scream Tracker 3 (S3M) files through the default audio device or
+renders them to WAV. S3M support covers sequencing, note triggering, and tempo and volume
+commands so far; the other effects are ignored.
 
 ## Building
 
@@ -19,6 +21,7 @@ go test ./...
 
 ```bash
 go run ./cmd/playmod file.mod
+go run ./cmd/playmod file.s3m
 go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 ```
 
@@ -26,7 +29,7 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 |---|---|---|
 | `-inter` | `linear` | Interpolation: `zerohold`, `linear`, `hermite`, `optimal`, or `sinc` |
 | `-oversample` | 1 | Oversample sample data 1× or 2× before playback |
-| `-pan` | 128 | Stereo separation, from 0 (mono) to 256 (hard left and right) |
+| `-pan` | 128 | Stereo separation, from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset |
 | `-start` | 0 | Song position to start at |
 | `-o` | | Write a WAV file instead of playing |
 | `-v` | | Log rows as they play |
@@ -45,7 +48,8 @@ go run ./cmd/mod-info ~/music
 - `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
   panning, and soft clipping.
 - `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine.
-- `s3m` — The Scream Tracker 3 (S3M) decoder. S3M playback isn't supported yet.
+- `s3m` — The Scream Tracker 3 (S3M) decoder and a port of the ST3.21 replay routine (from
+  st3play).
 
 ## Library use
 

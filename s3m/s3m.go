@@ -72,8 +72,10 @@ const (
 type Module struct {
 	Name string
 	// Version is the Cwt/v field: the tracker (high nibble) and its version.
-	Version      uint16
-	Flags        uint16
+	Version uint16
+	Flags   uint16
+	// FileFormat is the ffi field: 1 for signed samples, 2 for unsigned.
+	FileFormat   uint16
 	GlobalVolume int // 0–64
 	InitialSpeed int
 	InitialTempo int
@@ -239,10 +241,11 @@ func decode(b []byte, oversample int) (*Module, error) {
 		InitialTempo: int(b[0x32]),
 		MasterVolume: int(b[0x33] & 0x7f),
 		Stereo:       b[0x33]&0x80 != 0,
+		FileFormat:   le.Uint16(b[0x2a:]),
 		Upsampling:   oversample,
 	}
 	// ffi 1 is signed; ST3 reads anything else as unsigned.
-	signed := le.Uint16(b[0x2a:]) == 1
+	signed := m.FileFormat == 1
 
 	ordersAt := headerSize
 	insPtrsAt := ordersAt + numOrders
@@ -527,7 +530,12 @@ func (m *Module) EffectsUsed() []string {
 	return effects
 }
 
-// NewPlayer returns an error: S3M playback isn't supported yet.
-func (m *Module) NewPlayer(int, *mixer.PlayerOptions) (mixer.Player, error) {
-	return nil, errors.New("s3m: playback is not supported yet")
+// NewPlayer returns a player for the module. It is NewPlayer for callers that only know the
+// mixer.Player interface.
+func (m *Module) NewPlayer(outputSampleRate int, opts *mixer.PlayerOptions) (mixer.Player, error) {
+	p, err := NewPlayer(m, outputSampleRate, opts)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
 }

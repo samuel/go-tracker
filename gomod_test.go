@@ -61,7 +61,13 @@ func TestLoadS3M(t *testing.T) {
 	if m.Format() != "S3M" || m.Title() != "song" {
 		t.Errorf("Format() = %q, Title() = %q", m.Format(), m.Title())
 	}
-	if _, err := m.NewPlayer(44100, nil); err == nil {
-		t.Error("S3M NewPlayer succeeded")
+	p, err := m.NewPlayer(44100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The song has no orders.
+	buf := [][]float32{make([]float32, 16), make([]float32, 16)}
+	if _, err := p.Process(buf); !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Errorf("Process error %v, want mixer.ErrEndOfSong", err)
 	}
 }

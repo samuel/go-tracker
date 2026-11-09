@@ -87,9 +87,6 @@ func TestRoundTrip(t *testing.T) {
 	if got, want := m.EffectsUsed(), []string{"A", "SB"}; !slices.Equal(got, want) {
 		t.Errorf("EffectsUsed() = %q, want %q", got, want)
 	}
-	if _, err := m.NewPlayer(44100, nil); err == nil {
-		t.Error("NewPlayer succeeded")
-	}
 }
 
 func TestSampleFormats(t *testing.T) {
@@ -209,7 +206,7 @@ func TestEventValues(t *testing.T) {
 		0x20 | 1, 0x30, 3, // instrument 3 is past the count
 		0x40 | 2, 99, // volume clamped
 		0x80 | 3, 27, 5, // command 27 dropped
-		0,                // end of row 0
+		0,            // end of row 0
 		0x20, 255, 2, // channel 0: no note, instrument 2
 		0x80 | 1, 26, 0x40, // Z40 kept
 		0,
