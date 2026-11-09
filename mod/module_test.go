@@ -14,3 +14,16 @@ func TestEffectsUsed(t *testing.T) {
 		t.Errorf("EffectsUsed() = %q, want %q", got, want)
 	}
 }
+
+func TestFormat(t *testing.T) {
+	for _, tt := range []struct{ typ, want string }{
+		{"M.K.", "MOD M.K."},
+		{"8CHN", "MOD 8CHN"},
+		{"\x00\x12ab", "MOD"},
+		{"", "MOD"},
+	} {
+		if got := (&Mod{Type: tt.typ}).Format(); got != tt.want {
+			t.Errorf("Format() with type %q = %q, want %q", tt.typ, got, tt.want)
+		}
+	}
+}

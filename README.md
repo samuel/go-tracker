@@ -32,7 +32,7 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-v` | | Log rows as they play |
 
 `mod-info` prints the format, title, channel, instrument, pattern, and position counts, and the
-effects used, for every module under a path, including inside ZIP files:
+effects used, for every MOD and S3M file under a path, including inside ZIP files:
 
 ```bash
 go run ./cmd/mod-info ~/music
@@ -45,6 +45,7 @@ go run ./cmd/mod-info ~/music
 - `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
   panning, and soft clipping.
 - `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine.
+- `s3m` — The Scream Tracker 3 (S3M) decoder. S3M playback isn't supported yet.
 
 ## Library use
 

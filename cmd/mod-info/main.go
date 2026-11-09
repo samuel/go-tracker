@@ -31,7 +31,7 @@ func walkZIP(r io.ReaderAt, size int64, depth int) error {
 	}
 	for _, f := range zr.File {
 		ext := strings.ToLower(filepath.Ext(f.Name))
-		if ext != ".zip" && ext != ".mod" {
+		if ext != ".zip" && ext != ".mod" && ext != ".s3m" {
 			continue
 		}
 		if err := walkZIPMember(f, ext, depth); err != nil {
@@ -139,7 +139,7 @@ func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 2 {
 		fmt.Fprintf(os.Stderr, "usage: %s path\n", os.Args[0])
-		fmt.Fprintln(os.Stderr, "Prints information about MOD files in path, including inside ZIP files.")
+		fmt.Fprintln(os.Stderr, "Prints information about module files (MOD, S3M) in path, including inside ZIP files.")
 		os.Exit(2)
 	}
 	if err := filepath.Walk(os.Args[1], func(path string, info fs.FileInfo, err error) error {
@@ -159,7 +159,7 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("%s: %w", path, err)
 			}
-		case ".mod":
+		case ".mod", ".s3m":
 			f, err := os.Open(path)
 			if err != nil {
 				return err

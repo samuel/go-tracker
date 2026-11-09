@@ -48,3 +48,20 @@ func TestLoadInvalid(t *testing.T) {
 		t.Errorf("module %v returned with the error", m)
 	}
 }
+
+func TestLoadS3M(t *testing.T) {
+	b := make([]byte, 0x60)
+	copy(b, "song")
+	b[0x1d] = 16
+	copy(b[0x2c:], "SCRM")
+	m, err := Load(bytes.NewReader(b), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Format() != "S3M" || m.Title() != "song" {
+		t.Errorf("Format() = %q, Title() = %q", m.Format(), m.Title())
+	}
+	if _, err := m.NewPlayer(44100, nil); err == nil {
+		t.Error("S3M NewPlayer succeeded")
+	}
+}

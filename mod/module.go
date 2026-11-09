@@ -7,9 +7,10 @@ import (
 	"github.com/samuel/gomod/mixer"
 )
 
-// Format returns "MOD" followed by the format tag, such as "MOD M.K.".
+// Format returns "MOD" followed by the format tag, such as "MOD M.K.". Soundtracker files have
+// no tag.
 func (m *Mod) Format() string {
-	if m.Type == "" {
+	if _, ok := channelsForTag(m.Type); !ok {
 		return "MOD"
 	}
 	return "MOD " + m.Type
