@@ -467,8 +467,10 @@ func (m *Module) decodePattern(b []byte, offset int) ([][]Note, error) {
 			if !ok1 || !ok2 {
 				break
 			}
+			// Commands above Z are dropped, but ST3 still keeps their parameter in memory.
+			n.Info = info
 			if cmd <= 26 {
-				n.Command, n.Info = cmd, info
+				n.Command = cmd
 			}
 		}
 		if ch := what & 0x1f; ch < len(m.ChannelSettings) && !m.ChannelSettings[ch].Disabled {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/samuel/gomod/internal/rendertest"
 	"github.com/samuel/gomod/mixer"
 )
 
@@ -469,7 +470,7 @@ func TestFinishedSampleIsSilent(t *testing.T) {
 			if _, err := p.Process(buf); err != nil {
 				t.Fatal(err)
 			}
-			if pk := peak(buf[0][40000:]); pk > 1e-4 {
+			if pk := rendertest.Peak(buf[0][40000:]); pk > 1e-4 {
 				t.Errorf("output after the sample ended = %v, want silence", pk)
 			}
 		})

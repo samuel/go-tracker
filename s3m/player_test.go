@@ -478,10 +478,11 @@ func TestNoteTrigger(t *testing.T) {
 		t.Errorf("row 4: playing %v volume %d target %d", ch.voice.Playing(), ch.volume, ch.target)
 	}
 
-	// An instrument alone doesn't restart a stopped voice.
+	// After a cut the sample position rests at 1, so an instrument alone plays the new sample
+	// from there.
 	tickN(t, p, 1)
-	if ch.voice.Playing() || ch.volume != 40 {
-		t.Errorf("row 5: playing %v volume %d", ch.voice.Playing(), ch.volume)
+	if !ch.voice.Playing() || ch.voice.Pos() != 1 || ch.volume != 40 || len(ch.voice.Sample()) != 1000 {
+		t.Errorf("row 5: playing %v position %v volume %d", ch.voice.Playing(), ch.voice.Pos(), ch.volume)
 	}
 
 	// The volume column overrides the instrument volume.
@@ -725,5 +726,28 @@ func TestMusicFilesPlay(t *testing.T) {
 		if got := float64(total) / testRate; math.Abs(got-tt.seconds) > 1 {
 			t.Errorf("%s: %.1f seconds, want %.0f", tt.path, got, tt.seconds)
 		}
+	}
+}
+
+func TestInstrumentOnStoppedChannel(t *testing.T) {
+	inst := rampInstrument(1000, true)
+	// A fresh channel's position rests at 0, so a G note with an instrument starts the sample.
+	m := testModule(1, []*Instrument{inst}, [][]Note{{with(note(4, 0, 1), 'G', 0x10)}})
+	p := newTestPlayer(t, m, nil)
+	tickN(t, p, 1)
+	if ch := p.channels[0]; !ch.voice.Playing() || ch.voice.Pos() != 0 || ch.hz == 0 {
+		t.Errorf("fresh channel: playing %v position %v hz %d", ch.voice.Playing(), ch.voice.Pos(), ch.hz)
+	}
+
+	// After a sample ends there's no rest position, so an instrument alone stays silent.
+	short := rampInstrument(10, false)
+	m = testModule(1, []*Instrument{short}, [][]Note{{note(4, 0, 1)}, {}, {Note{Instrument: 1}}})
+	m.InitialSpeed = 1
+	p = newTestPlayer(t, m, nil)
+	tickN(t, p, 2)
+	advance(t, p, 1000)
+	tickN(t, p, 1)
+	if p.channels[0].voice.Playing() {
+		t.Error("ended sample restarted")
 	}
 }

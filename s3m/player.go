@@ -113,6 +113,11 @@ type channel struct {
 	noteCutCount   uint8
 	noteDelayCount uint8
 
+	// restPos is where ST3's sample position rests while the voice is stopped: 0 before the
+	// first note and 1 after a note cut, so a new instrument plays from there. It is -1 once a
+	// sample has played.
+	restPos int
+
 	// mixVolume is the volume after global volume (0–63), and hz the playback rate, 0 when
 	// the channel is paused.
 	mixVolume uint8
@@ -567,6 +572,7 @@ func (p *Player) doSampleNote(ch *channel) {
 		ch.volume = 0
 		p.setVolume(ch)
 		ch.voice.Stop()
+		ch.restPos = 1
 		ch.target = -1
 	default:
 		if !porta {
@@ -590,10 +596,14 @@ func (p *Player) doSampleNote(ch *channel) {
 	}
 }
 
-// setSample switches the channel to inst's sample data. A playing voice keeps its position.
+// setSample switches the channel to inst's sample data, keeping the position as ST3 does. A
+// stopped voice starts at its rest position, if it has one.
 func (p *Player) setSample(ch *channel, inst *Instrument) {
 	ch.sample = inst
 	if !ch.voice.Playing() {
+		if ch.restPos >= 0 {
+			p.startSample(ch, ch.restPos)
+		}
 		return
 	}
 	pos := ch.voice.Pos()
@@ -617,6 +627,7 @@ func (p *Player) startSample(ch *channel, offset int) {
 	}
 	// An offset past the end plays nothing, even for a looped sample.
 	ch.voice.Trigger(inst.Sample, offset, end)
+	ch.restPos = -1
 }
 
 // notePeriod returns the ST3 period of an ST3 note (octave<<4 | semitone) at C2SPD 8363.

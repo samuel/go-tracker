@@ -205,7 +205,7 @@ func TestEventValues(t *testing.T) {
 		0x20, 0x4c, 1, // channel 0: semitone 12 is dropped, the instrument is kept
 		0x20 | 1, 0x30, 3, // instrument 3 is past the count
 		0x40 | 2, 99, // volume clamped
-		0x80 | 3, 27, 5, // command 27 dropped
+		0x80 | 3, 27, 5, // command 27 dropped, parameter kept
 		0,            // end of row 0
 		0x20, 255, 2, // channel 0: no note, instrument 2
 		0x80 | 1, 26, 0x40, // Z40 kept
@@ -220,7 +220,7 @@ func TestEventValues(t *testing.T) {
 		{row0[0], Note{Instrument: 1}},
 		{row0[1], Note{Note: NewNote(3, 0)}},
 		{row0[2], Note{HasVolume: true, Volume: 64}},
-		{row0[3], Note{}},
+		{row0[3], Note{Info: 5}},
 		{row1[0], Note{Instrument: 2}},
 		{row1[1], Note{Command: 26, Info: 0x40}},
 	} {

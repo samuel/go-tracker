@@ -2,12 +2,12 @@ package mod
 
 import (
 	"errors"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/samuel/gomod/internal/rendertest"
 	"github.com/samuel/gomod/mixer"
 )
 
@@ -37,35 +37,7 @@ func loadOpenMPTCase(t *testing.T, name string) *Mod {
 // renderOpenMPTCase renders the song to the end and returns the left and right channels.
 func renderOpenMPTCase(t *testing.T, p *Player) (left, right []float32) {
 	t.Helper()
-	buf := [][]float32{make([]float32, 4096), make([]float32, 4096)}
-	for len(left) < openMPTSampleRate*openMPTMaxSeconds {
-		n, err := p.Process(buf)
-		left = append(left, buf[0][:n]...)
-		right = append(right, buf[1][:n]...)
-		if errors.Is(err, mixer.ErrEndOfSong) {
-			return left, right
-		} else if err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Fatalf("song did not end within %d seconds", openMPTMaxSeconds)
-	return nil, nil
-}
-
-func rms(samples []float32) float64 {
-	var sum float64
-	for _, s := range samples {
-		sum += float64(s) * float64(s)
-	}
-	return math.Sqrt(sum / float64(max(len(samples), 1)))
-}
-
-func peak(samples []float32) float64 {
-	var p float64
-	for _, s := range samples {
-		p = max(p, math.Abs(float64(s)))
-	}
-	return p
+	return rendertest.Render(t, p, openMPTSampleRate, openMPTMaxSeconds)
 }
 
 // TestOpenMPTCasesRender checks that every test case decodes and renders to the end
@@ -86,10 +58,8 @@ func TestOpenMPTCasesRender(t *testing.T) {
 				t.Fatal(err)
 			}
 			left, right := renderOpenMPTCase(t, p)
-			for _, s := range slices.Concat(left, right) {
-				if math.IsNaN(float64(s)) || math.IsInf(float64(s), 0) {
-					t.Fatal("non-finite output")
-				}
+			if !rendertest.Finite(left) || !rendertest.Finite(right) {
+				t.Fatal("non-finite output")
 			}
 		})
 	}
@@ -169,7 +139,7 @@ func TestOpenMPTPTInstrVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	left, _ := renderOpenMPTCase(t, p)
-	if pk := peak(left); pk > 0.01 {
+	if pk := rendertest.Peak(left); pk > 0.01 {
 		t.Errorf("left channel peak = %.4f, want silence", pk)
 	}
 
@@ -186,7 +156,7 @@ func TestOpenMPTPTInstrVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	left, _ = renderOpenMPTCase(t, p)
-	if pk := peak(left); pk < 0.1 {
+	if pk := rendertest.Peak(left); pk < 0.1 {
 		t.Errorf("channel 0 alone: left channel peak = %.4f, want audible", pk)
 	}
 }
@@ -216,11 +186,7 @@ func TestOpenMPTPTOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	left, right := renderOpenMPTCase(t, p)
-	diff := make([]float32, len(left))
-	for i := range left {
-		diff[i] = left[i] - right[i]
-	}
-	if d, ref := rms(diff), rms(right); d > 0.01*ref {
+	if d, ref := rendertest.RMS(rendertest.Diff(left, right)), rendertest.RMS(right); d > 0.01*ref {
 		t.Errorf("RMS of left minus right = %.4f, want under 1%% of the right channel's %.4f", d, ref)
 	}
 }
