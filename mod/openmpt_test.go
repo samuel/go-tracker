@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/samuel/gomod/mixer"
 )
 
 // Tests using the OpenMPT MOD test cases in testdata/mod. See testdata/mod/README.md.
@@ -40,7 +42,7 @@ func renderOpenMPTCase(t *testing.T, p *Player) (left, right []float32) {
 		n, err := p.Process(buf)
 		left = append(left, buf[0][:n]...)
 		right = append(right, buf[1][:n]...)
-		if errors.Is(err, ErrEndOfSong) {
+		if errors.Is(err, mixer.ErrEndOfSong) {
 			return left, right
 		} else if err != nil {
 			t.Fatal(err)
@@ -103,7 +105,7 @@ func playedInstruments(t *testing.T, p *Player) [][]string {
 		}
 		var names []string
 		for _, ch := range p.channels {
-			if ch.playing && ch.instrument != nil {
+			if ch.voice.Playing() && ch.instrument != nil {
 				names = append(names, ch.instrument.Name)
 			}
 		}
@@ -113,8 +115,8 @@ func playedInstruments(t *testing.T, p *Player) [][]string {
 	for i := 0; err == nil && i < 10000; i++ {
 		err = p.Tick()
 	}
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	return rows
 }
@@ -146,8 +148,8 @@ func TestOpenMPTPatLoopBreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 100000)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	loopBody := [][2]int{{0, 0}, {0, 1}, {0, 2}, {0, 3}, {1, 0}, {0, 4}, {0, 5}}
 	want := slices.Concat(loopBody, loopBody)
@@ -196,8 +198,8 @@ func TestOpenMPTDelayBreak(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 100000)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	want := [][2]int{{0, 0}, {0, 1}, {1, 1}, {1, 2}, {1, 3}}
 	if !slices.Equal(rows, want) {
@@ -209,7 +211,7 @@ func TestOpenMPTDelayBreak(t *testing.T) {
 // effect and the right channel the expected result, so with hard panning they match.
 func TestOpenMPTPTOffset(t *testing.T) {
 	pan := panningRange
-	p, err := NewPlayer(loadOpenMPTCase(t, "ptoffset.mod"), openMPTSampleRate, &PlayerOptions{DefaultPan: &pan})
+	p, err := NewPlayer(loadOpenMPTCase(t, "ptoffset.mod"), openMPTSampleRate, &mixer.PlayerOptions{DefaultPan: &pan})
 	if err != nil {
 		t.Fatal(err)
 	}

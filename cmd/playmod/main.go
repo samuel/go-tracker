@@ -9,8 +9,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/samuel/go-wave/wave"
+	"github.com/samuel/gomod/mixer"
 	"github.com/samuel/gomod/mod"
+	"samuelks.com/wave/wave"
 )
 
 var (
@@ -43,7 +44,7 @@ func run() error {
 		flag.Usage()
 		os.Exit(2)
 	}
-	interp, ok := mod.InterpolationFromName[*flagInterpolation]
+	interp, ok := mixer.InterpolationFromName[*flagInterpolation]
 	if !ok {
 		return fmt.Errorf("unknown interpolation: %s", *flagInterpolation)
 	}
@@ -74,7 +75,7 @@ func run() error {
 		fmt.Printf("%2d %-25s %-8d\n", i, inst.Name, inst.Finetune)
 	}
 
-	player, err := mod.NewPlayer(modSong, outputSampleRate, &mod.PlayerOptions{
+	player, err := mod.NewPlayer(modSong, outputSampleRate, &mixer.PlayerOptions{
 		DefaultPan:    flagPan,
 		Interpolation: interp,
 	})
@@ -150,7 +151,7 @@ func renderSamples(player *mod.Player, w *wave.Writer) error {
 				return err
 			}
 		}
-		if errors.Is(err, mod.ErrEndOfSong) {
+		if errors.Is(err, mixer.ErrEndOfSong) {
 			return nil
 		} else if err != nil {
 			return err
@@ -170,7 +171,7 @@ func play(player *mod.Player) error {
 	signal.Notify(sigCh, syscall.SIGINT)
 	select {
 	case err := <-engine.errChan:
-		if !errors.Is(err, mod.ErrEndOfSong) {
+		if !errors.Is(err, mixer.ErrEndOfSong) {
 			return err
 		}
 	case <-sigCh:

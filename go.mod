@@ -1,11 +1,11 @@
 module github.com/samuel/gomod
 
-go 1.26.2
+go 1.27.0
 
 require (
 	github.com/ebitengine/oto/v3 v3.5.1
-	github.com/samuel/go-dsp v0.0.0-20260920164338-3b9183961423
-	github.com/samuel/go-wave v0.0.0-00010101000000-000000000000
+	samuelks.com/dsp v0.0.0-20261108210122-bdd22bf3d62a
+	samuelks.com/wave v0.0.0-00010101000000-000000000000
 )
 
 require (
@@ -14,4 +14,4 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 )
 
-replace github.com/samuel/go-wave => ../go-wave
+replace samuelks.com/wave => ../go-wave

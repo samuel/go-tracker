@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"testing"
+
+	"github.com/samuel/gomod/mixer"
 )
 
 // testMod builds a mod with one 64-row pattern per entry in patterns, played in order.
@@ -33,7 +35,7 @@ func testInstrument() *Instrument {
 	return &Instrument{Volume: 64, Length: 100, Sample: make([]float32, 100)}
 }
 
-func newTestPlayer(t *testing.T, m *Mod, opts *PlayerOptions) *Player {
+func newTestPlayer(t *testing.T, m *Mod, opts *mixer.PlayerOptions) *Player {
 	t.Helper()
 	p, err := NewPlayer(m, 44100, opts)
 	if err != nil {
@@ -66,7 +68,7 @@ func TestArpeggioTiming(t *testing.T) {
 			{{Period: 428, EffectCmd: fxNoneOrArpeggio, EffectData: 0x47}}, // C-2 with Arpeggio +4, +7
 		},
 	)
-	p, err := NewPlayer(m, 44100, &PlayerOptions{Interpolation: ZeroHold})
+	p, err := NewPlayer(m, 44100, &mixer.PlayerOptions{Interpolation: mixer.ZeroHold})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +116,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 			{{Instrument: 1, Period: 339, EffectCmd: fxTonePortamento, EffectData: 0x05}}, // E-2 with Tone Portamento
 		},
 	)
-	p, err := NewPlayer(m, 44100, &PlayerOptions{Interpolation: ZeroHold})
+	p, err := NewPlayer(m, 44100, &mixer.PlayerOptions{Interpolation: mixer.ZeroHold})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +128,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 	if err := p.Tick(); err != nil {
 		t.Fatal(err)
 	}
-	p.channels[0].pos = 10.0
+	p.channels[0].voice.SetPos(10.0)
 
 	// Row 1
 	for range 6 {
@@ -135,7 +137,7 @@ func TestTonePortamentoNoRetrigger(t *testing.T) {
 		}
 	}
 
-	if p.channels[0].pos == 0 {
+	if p.channels[0].voice.Pos() == 0 {
 		t.Errorf("Row 1: sample offset was reset, but should have continued for Tone Portamento")
 	}
 }
@@ -173,7 +175,7 @@ func TestNewPlayerValidation(t *testing.T) {
 
 func TestNewPlayerOptions(t *testing.T) {
 	m := testMod(1, []*Instrument{testInstrument()}, nil)
-	opts := &PlayerOptions{NoGainLimit: true, Loop: true}
+	opts := &mixer.PlayerOptions{NoGainLimit: true, Loop: true}
 	p := newTestPlayer(t, m, opts)
 	if opts.DefaultPan != nil {
 		t.Errorf("caller options modified: DefaultPan = %d", *opts.DefaultPan)
@@ -203,13 +205,13 @@ func TestSetSpeedAndBPMValidation(t *testing.T) {
 
 func TestSetSpeedZeroEndsSong(t *testing.T) {
 	m := testMod(1, []*Instrument{testInstrument()}, [][]Note{{}, {{EffectCmd: fxSetSpeed, EffectData: 0}}})
-	p := newTestPlayer(t, m, &PlayerOptions{Loop: true})
+	p := newTestPlayer(t, m, &mixer.PlayerOptions{Loop: true})
 	if err := p.SetSpeed(1); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 10)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	if len(rows) != 2 {
 		t.Errorf("played rows %v, want 2 rows", rows)
@@ -272,18 +274,18 @@ func TestSongLoopDetection(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 10)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	if len(rows) != 2 {
 		t.Errorf("played rows %v, want 2 rows", rows)
 	}
 	buf := [][]float32{make([]float32, 16), make([]float32, 16)}
-	if n, err := p.Process(buf); n != 0 || !errors.Is(err, ErrEndOfSong) {
+	if n, err := p.Process(buf); n != 0 || !errors.Is(err, mixer.ErrEndOfSong) {
 		t.Errorf("Process after end = %d, %v", n, err)
 	}
 
-	p = newTestPlayer(t, m, &PlayerOptions{Loop: true})
+	p = newTestPlayer(t, m, &mixer.PlayerOptions{Loop: true})
 	if err := p.SetSpeed(1); err != nil {
 		t.Fatal(err)
 	}
@@ -305,8 +307,8 @@ func TestPatternLoopIsNotSongLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 20)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	var got []int
 	for _, r := range rows {
@@ -352,8 +354,8 @@ func TestSeek(t *testing.T) {
 	if err := p.SetSpeed(1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tickRows(p, 3); !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if _, err := tickRows(p, 3); !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	if err := p.Seek(0, 0); err != nil {
 		t.Fatal(err)
@@ -456,8 +458,8 @@ func TestPatternLoopAcrossPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 30)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	want := [][2]int{{0, 0}, {0, 1}, {1, 0}, {0, 2}, {0, 3}, {0, 0}, {0, 1}, {1, 0}, {0, 2}, {0, 3}, {0, 4}, {0, 5}}
 	if fmt.Sprint(rows) != fmt.Sprint(want) {
@@ -479,7 +481,7 @@ func TestSongLoopAfterPatternLoop(t *testing.T) {
 	if err := p.SetSpeed(1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tickRows(p, 100); !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if _, err := tickRows(p, 100); !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 }

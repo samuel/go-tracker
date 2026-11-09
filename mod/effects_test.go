@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/samuel/gomod/mixer"
 )
 
 // loopedInstrument returns a looped instrument whose sample value at each index is the index.
@@ -15,6 +17,19 @@ func loopedInstrument(length int) *Instrument {
 		s[i] = float32(i)
 	}
 	return &Instrument{Volume: 64, Length: length, RepeatLength: length, Sample: s}
+}
+
+type noTicks struct{}
+
+func (noTicks) Tick() error { return nil }
+
+// advanceVoices renders one output sample without running a tick.
+func advanceVoices(t *testing.T, p *Player) {
+	t.Helper()
+	buf := [][]float32{make([]float32, 1), make([]float32, 1)}
+	if _, err := p.mixer.Process(buf, noTicks{}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func fx(cmd, data int) Note {
@@ -43,8 +58,8 @@ func rowsPlayed(t *testing.T, m *Mod) [][2]int {
 		t.Fatal(err)
 	}
 	rows, err := tickRows(p, 1000)
-	if !errors.Is(err, ErrEndOfSong) {
-		t.Fatalf("err = %v, want ErrEndOfSong", err)
+	if !errors.Is(err, mixer.ErrEndOfSong) {
+		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
 	}
 	return rows
 }
@@ -150,7 +165,7 @@ func TestNoteDelay(t *testing.T) {
 			start := -1
 			for tick := range DefaultSpeed {
 				tickN(t, p, 1)
-				if ch.playing && start < 0 {
+				if ch.voice.Playing() && start < 0 {
 					start = tick
 				}
 			}
@@ -173,14 +188,14 @@ func TestNoteDelayKeepsCurrentSample(t *testing.T) {
 	p := newTestPlayer(t, m, nil)
 	ch := p.channels[0]
 	tickN(t, p, DefaultSpeed)
-	ch.pos = 500
+	ch.voice.SetPos(500)
 	tickN(t, p, 1)
-	if ch.pos != 500 || ch.outPeriod != 428 {
-		t.Errorf("tick 0: pos = %v, period = %d; want the previous note to continue", ch.pos, ch.outPeriod)
+	if ch.voice.Pos() != 500 || ch.outPeriod != 428 {
+		t.Errorf("tick 0: pos = %v, period = %d; want the previous note to continue", ch.voice.Pos(), ch.outPeriod)
 	}
 	tickN(t, p, 3)
-	if ch.pos != 0 || ch.outPeriod != 214 {
-		t.Errorf("tick 3: pos = %v, period = %d; want the delayed note to start", ch.pos, ch.outPeriod)
+	if ch.voice.Pos() != 0 || ch.outPeriod != 214 {
+		t.Errorf("tick 3: pos = %v, period = %d; want the delayed note to start", ch.voice.Pos(), ch.outPeriod)
 	}
 }
 
@@ -209,9 +224,9 @@ func TestRetrigger(t *testing.T) {
 	ch := p.channels[0]
 	var restarts []int
 	for tick := range DefaultSpeed {
-		ch.pos = 100
+		ch.voice.SetPos(100)
 		tickN(t, p, 1)
-		if ch.pos == 0 {
+		if ch.voice.Pos() == 0 {
 			restarts = append(restarts, tick)
 		}
 	}
@@ -250,10 +265,10 @@ func TestTonePortamentoVolumeSlideWithNote(t *testing.T) {
 	if ch.period != 404 {
 		t.Fatalf("period after 3xx = %d, want 404", ch.period)
 	}
-	ch.pos = 500
+	ch.voice.SetPos(500)
 	tickN(t, p, 1)
-	if ch.outPeriod != 404 || ch.pos != 500 {
-		t.Errorf("5xy tick 0: period = %d, pos = %v; want the note to slide, not restart", ch.outPeriod, ch.pos)
+	if ch.outPeriod != 404 || ch.voice.Pos() != 500 {
+		t.Errorf("5xy tick 0: period = %d, pos = %v; want the note to slide, not restart", ch.outPeriod, ch.voice.Pos())
 	}
 	tickN(t, p, DefaultSpeed-1)
 	if want := 404 - 8*(DefaultSpeed-1); ch.period != want {
@@ -342,7 +357,7 @@ func TestSampleOffset(t *testing.T) {
 	var starts []float64
 	for range 5 {
 		tickN(t, p, 1)
-		starts = append(starts, ch.pos)
+		starts = append(starts, ch.voice.Pos())
 		tickN(t, p, DefaultSpeed-1)
 	}
 	want := []float64{0x200, 0x400, 0x200, 0, 0}
@@ -350,8 +365,8 @@ func TestSampleOffset(t *testing.T) {
 		t.Errorf("note starts = %v, want %v", starts, want)
 	}
 	// An offset past the end plays one word before the loop.
-	if ch.posEnd != 2 {
-		t.Errorf("offset past the end: range ends at %v, want 2", ch.posEnd)
+	if ch.voice.End() != 2 {
+		t.Errorf("offset past the end: range ends at %v, want 2", ch.voice.End())
 	}
 }
 
@@ -398,13 +413,13 @@ func TestInstrumentSwap(t *testing.T) {
 	if ch.volume != 32 {
 		t.Errorf("volume = %d, want 32", ch.volume)
 	}
-	if !slices.Equal(ch.sample, first.Sample) {
+	if !slices.Equal(ch.voice.Sample(), first.Sample) {
 		t.Fatal("sample switched before the loop ended")
 	}
-	ch.pos = 99.9
-	ch.advance()
-	if !slices.Equal(ch.sample, second.Sample) || ch.pos < 50 || ch.posEnd != 200 {
-		t.Errorf("after the loop: sample len %d, pos %v, end %v; want the second sample's loop", len(ch.sample), ch.pos, ch.posEnd)
+	ch.voice.SetPos(99.9)
+	advanceVoices(t, p)
+	if !slices.Equal(ch.voice.Sample(), second.Sample) || ch.voice.Pos() < 50 || ch.voice.End() != 200 {
+		t.Errorf("after the loop: sample len %d, pos %v, end %v; want the second sample's loop", len(ch.voice.Sample()), ch.voice.Pos(), ch.voice.End())
 	}
 }
 
@@ -418,14 +433,14 @@ func TestInstrumentSwapAfterSampleEnds(t *testing.T) {
 	p := newTestPlayer(t, m, nil)
 	ch := p.channels[0]
 	tickN(t, p, 1)
-	ch.pos = 200
-	ch.advance()
-	if ch.playing {
+	ch.voice.SetPos(200)
+	advanceVoices(t, p)
+	if ch.voice.Playing() {
 		t.Fatal("one-shot sample still playing after its end")
 	}
 	tickN(t, p, DefaultSpeed)
-	if !ch.playing || ch.pos != 0 {
-		t.Errorf("playing = %v, pos = %v; want the new loop to start", ch.playing, ch.pos)
+	if !ch.voice.Playing() || ch.voice.Pos() != 0 {
+		t.Errorf("playing = %v, pos = %v; want the new loop to start", ch.voice.Playing(), ch.voice.Pos())
 	}
 }
 
@@ -438,7 +453,7 @@ func TestZeroVolumeKeepsPosition(t *testing.T) {
 	if _, err := p.Process(buf); err != nil {
 		t.Fatal(err)
 	}
-	if ch := p.channels[0]; ch.pos == 0 {
+	if ch := p.channels[0]; ch.voice.Pos() == 0 {
 		t.Error("position didn't advance at volume 0")
 	}
 }
@@ -447,9 +462,9 @@ func TestFinishedSampleIsSilent(t *testing.T) {
 	// A one-shot sample ending on a non-zero value must not leave a DC offset.
 	inst := &Instrument{Volume: 64, Length: 100, Sample: slices.Repeat([]float32{1}, 100)}
 	m := testMod(1, []*Instrument{inst}, [][]Note{{{Instrument: 1, Period: 428}}})
-	for name, interp := range InterpolationFromName {
+	for name, interp := range mixer.InterpolationFromName {
 		t.Run(name, func(t *testing.T) {
-			p := newTestPlayer(t, m, &PlayerOptions{Interpolation: interp})
+			p := newTestPlayer(t, m, &mixer.PlayerOptions{Interpolation: interp})
 			buf := [][]float32{make([]float32, 44100), make([]float32, 44100)}
 			if _, err := p.Process(buf); err != nil {
 				t.Fatal(err)
@@ -463,7 +478,7 @@ func TestFinishedSampleIsSilent(t *testing.T) {
 
 // renderConstant renders a looped constant sample on one channel and returns the final left
 // and right output values.
-func renderConstant(t *testing.T, channels int, value float32, opts *PlayerOptions) (left, right float32) {
+func renderConstant(t *testing.T, channels int, value float32, opts *mixer.PlayerOptions) (left, right float32) {
 	t.Helper()
 	inst := &Instrument{Volume: 64, Length: 100, RepeatLength: 100, Sample: slices.Repeat([]float32{value}, 100)}
 	notes := make([]Note, channels)
@@ -490,7 +505,7 @@ func TestPanning(t *testing.T) {
 	}
 	for _, tt := range tests {
 		// Channel 0 of 2 has a mix gain of 1.
-		l, r := renderConstant(t, 2, 0.5, &PlayerOptions{DefaultPan: tt.pan})
+		l, r := renderConstant(t, 2, 0.5, &mixer.PlayerOptions{DefaultPan: tt.pan})
 		if math.Abs(float64(l)-tt.wantL*0.5) > 1e-3 || math.Abs(float64(r)-tt.wantR*0.5) > 1e-3 {
 			t.Errorf("pan %v: output = %v, %v; want %v, %v", tt.pan, l, r, tt.wantL*0.5, tt.wantR*0.5)
 		}
@@ -508,12 +523,13 @@ func TestPanning(t *testing.T) {
 func TestGainLimit(t *testing.T) {
 	// With one of two channels at full scale, hard panned, the mixed output is 2.
 	pan := 256
-	l, _ := renderConstant(t, 2, 1, &PlayerOptions{DefaultPan: &pan, NoGainLimit: true})
+	l, _ := renderConstant(t, 2, 1, &mixer.PlayerOptions{DefaultPan: &pan, NoGainLimit: true})
 	if math.Abs(float64(l)-1) > 1e-3 {
 		t.Errorf("NoGainLimit output = %v, want 1", l)
 	}
-	l, _ = renderConstant(t, 2, 1, &PlayerOptions{DefaultPan: &pan})
-	if want := softClip(1); math.Abs(float64(l-want)) > 1e-3 {
+	l, _ = renderConstant(t, 2, 1, &mixer.PlayerOptions{DefaultPan: &pan})
+	// The soft clip maps 1 to 0.9.
+	if want := float32(0.9); math.Abs(float64(l-want)) > 1e-3 {
 		t.Errorf("output = %v, want %v", l, want)
 	}
 }

@@ -3,35 +3,6 @@ package mod
 import (
 	"bytes"
 	"fmt"
-	"slices"
-)
-
-type Interpolation int
-
-const (
-	Linear Interpolation = iota
-	ZeroHold
-	Hermite
-	Optimal
-	Sinc
-)
-
-const (
-	sincTaps   = 16 // FIR taps per polyphase phase
-	sincHalf   = sincTaps / 2
-	sincPhases = 512   // number of polyphase sub-sample phases
-	sincBeta   = 6.0   // Kaiser window shape parameter (~80 dB stopband)
-	sincCutoff = 0.454 // cutoff in cycles per sample (0.5 = Nyquist)
-)
-
-var (
-	InterpolationFromName = map[string]Interpolation{
-		"zerohold": ZeroHold,
-		"linear":   Linear,
-		"hermite":  Hermite,
-		"optimal":  Optimal,
-		"sinc":     Sinc,
-	}
 )
 
 // Effects
@@ -140,17 +111,6 @@ func zeroTermString(b []byte) string {
 		b = b[:len(b)-1]
 	}
 	return string(b)
-}
-
-// zeroStufff32 zero-stuffs the input into the output at the given ratio
-func zeroStufff32(input, output []float32, ratio int) {
-	zeros := make([]float32, ratio-1)
-	// Work backwards in case input and output overlap
-	for i, v := range slices.Backward(input) {
-		j := i * ratio
-		output[j] = v
-		copy(output[j+1:], zeros)
-	}
 }
 
 // ptPeriodTable is the ProTracker V2.1A period table.

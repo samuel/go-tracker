@@ -33,7 +33,7 @@ func (ch *channel) finetunePeriods() []int {
 
 func (ch *channel) setOutPeriod(period int) {
 	ch.outPeriod = period
-	ch.sampleDelta = ch.player.periodToSampleDelta(period)
+	ch.voice.SetDelta(ch.player.periodToSampleDelta(period))
 }
 
 func (ch *channel) param() int {
@@ -131,11 +131,7 @@ func (ch *channel) trigger() {
 		return
 	}
 	ch.triggered = true
-	ch.sample = ch.instrument.Sample
-	ch.pos = float64(ch.start)
-	ch.posEnd = float64(ch.end)
-	ch.looping = false
-	ch.playing = ch.end > ch.start
+	ch.voice.Trigger(ch.instrument.Sample, ch.start, ch.end)
 	ch.updateLoop()
 }
 
@@ -145,51 +141,15 @@ func (ch *channel) updateLoop() {
 	if ch.instrument == nil {
 		return
 	}
-	var loopSample []float32
-	var loopStart, loopEnd int
 	if ch.instrument.looped() {
-		loopSample = ch.instrument.Sample
-		loopStart = ch.instrument.RepeatStart
-		loopEnd = ch.instrument.RepeatStart + ch.instrument.RepeatLength
+		inst := ch.instrument
+		ch.voice.SetLoop(inst.Sample, inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
+	} else {
+		ch.voice.SetLoop(nil, 0, 0)
 	}
-	if ch.looping && (!sameSlice(loopSample, ch.loopSample) || loopStart != ch.loopStart || loopEnd != ch.loopEnd) {
-		// The playing range is now the old loop, which plays once more.
-		ch.looping = false
+	if ch.triggered {
+		ch.voice.PlayLoop()
 	}
-	ch.loopSample, ch.loopStart, ch.loopEnd = loopSample, loopStart, loopEnd
-	if ch.triggered && !ch.playing && ch.loopSample != nil {
-		ch.sample = ch.loopSample
-		ch.pos = float64(ch.loopStart)
-		ch.posEnd = float64(ch.loopEnd)
-		ch.looping = true
-		ch.playing = true
-	}
-}
-
-func sameSlice(a, b []float32) bool {
-	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
-}
-
-// advance moves the playback position by one output sample, continuing into the loop
-// when the current range ends.
-func (ch *channel) advance() {
-	ch.pos += ch.sampleDelta
-	if ch.pos < ch.posEnd {
-		return
-	}
-	if ch.loopSample == nil {
-		ch.playing = false
-		return
-	}
-	over := ch.pos - ch.posEnd
-	length := float64(ch.loopEnd - ch.loopStart)
-	for over >= length {
-		over -= length
-	}
-	ch.sample = ch.loopSample
-	ch.pos = float64(ch.loopStart) + over
-	ch.posEnd = float64(ch.loopEnd)
-	ch.looping = true
 }
 
 // checkMoreEffects applies the effects that only run when a row is read.
@@ -222,8 +182,8 @@ func (ch *channel) checkMoreEffects() {
 			player.speed = p
 			player.tick = 0
 		default:
-			player.bpm = p
-			player.samplesPerTick = player.outputSampleRate * 60 / (24 * p)
+			//nolint:errcheck // p is at least 32
+			player.SetBPM(p)
 		}
 		return
 	case fxSetVolume:
@@ -291,7 +251,7 @@ func (ch *channel) extendedEffects() {
 	switch ch.cmd >> 4 & 0xf {
 	case 0x0: // Amiga filter on (0) or off (1)
 		if player.tick == 0 {
-			player.amigaFilterEnabled = x&1 == 0
+			player.amigaFilter.enabled = x&1 == 0
 		}
 	case 0x1: // Fine slide up
 		if player.tick == 0 {

@@ -4,7 +4,7 @@ github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5
 github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/jfreymuth/pulse v0.1.3 h1:bc5TdxiB8E+2INnFjFWWgyfgXtz2IyNNNCX+Wt/ZD14=
 github.com/jfreymuth/pulse v0.1.3/go.mod h1:cpYspI6YljhkUf1WLXLLDmeaaPFc3CnGLjDZf9dZ4no=
-github.com/samuel/go-dsp v0.0.0-20260920164338-3b9183961423 h1:css24/8r+sik852UPaTm5m+3TDAUAVoJpx6D8p4DbD4=
-github.com/samuel/go-dsp v0.0.0-20260920164338-3b9183961423/go.mod h1:XVdpx2A14Hc5eiCvDP0iR0Y6jW8iDx+r85V2EtbMPbw=
 golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
 golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+samuelks.com/dsp v0.0.0-20261108210122-bdd22bf3d62a h1:wMPry/ZDkB+8CB+yY/kDr4LvWNJHsIM8L7hPY94ChuI=
+samuelks.com/dsp v0.0.0-20261108210122-bdd22bf3d62a/go.mod h1:WsGBiYx+094sfvWwgkwn+urX+f7irT6L9Fv7+ODMIM8=

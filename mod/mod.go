@@ -1,17 +1,15 @@
 package mod
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"strconv"
 
-	"github.com/samuel/go-dsp/dsp"
-	"github.com/samuel/go-dsp/dsp/encoding"
+	"github.com/samuel/gomod/mixer"
+	"samuelks.com/dsp/dsp"
+	"samuelks.com/dsp/dsp/encoding"
 )
-
-var ErrEndOfSong = errors.New("gomod: end of song")
 
 type Mod struct {
 	Type            string
@@ -207,26 +205,11 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			return mod, fmt.Errorf("mod: instrument %d read failed: %w", instrumentIndex, err)
 		}
 		data := buf[skip : skip+instrument.Length]
-		if upsample == 1 {
-			instrument.Sample = make([]float32, instrument.Length)
-			encoding.I8ToF32(instrument.Sample, data)
-			dsp.VScale(instrument.Sample, instrument.Sample, 1.0/128.0)
-		} else {
-			temp := make([]float32, instrument.Length*upsample)
-			encoding.I8ToF32(temp, data)
-			dsp.VScale(temp, temp, 1.0/128.0)
-			zeroStufff32(temp[:instrument.Length], temp, upsample)
-			instrument.Sample = make([]float32, instrument.Length*upsample)
-			for i := range temp {
-				sum := 0.0
-				for k, c := range oversampleFilter {
-					j := i - k + len(oversampleFilter)/2
-					if j >= 0 && j < len(temp) {
-						sum += float64(temp[j]) * c
-					}
-				}
-				instrument.Sample[i] = float32(sum)
-			}
+		instrument.Sample = make([]float32, instrument.Length)
+		encoding.I8ToF32(instrument.Sample, data)
+		dsp.VScale(instrument.Sample, instrument.Sample, 1.0/128.0)
+		if upsample > 1 {
+			instrument.Sample = mixer.Oversample(instrument.Sample, upsample)
 			instrument.Length *= upsample
 			if instrument.RepeatLength > 2 {
 				instrument.RepeatStart *= upsample
