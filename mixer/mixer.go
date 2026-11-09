@@ -30,6 +30,16 @@ type Sequencer interface {
 	Tick() error
 }
 
+// Player renders a song. Format packages return it so callers can play any format.
+type Player interface {
+	// Process fills out (one slice per output channel) and returns the frames written. It
+	// returns ErrEndOfSong when the song ends.
+	Process(out [][]float32) (int, error)
+	// Seek moves playback to row of the order list entry order.
+	Seek(order, row int) error
+	SetLogger(fn LoggerFunc)
+}
+
 // StereoFilter processes the mixed output before the gain is applied.
 type StereoFilter interface {
 	Filter(left, right float32) (float32, float32)

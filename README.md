@@ -1,0 +1,66 @@
+# gomod
+
+A player for module music (tracker) files, written in Go. It plays MOD files (ProTracker and
+compatible variants) through the default audio device or renders them to WAV.
+
+## Building
+
+Requires Go 1.27. `go.mod` replaces `samuelks.com/wave` with `../go-wave`, so check out
+[go-wave](https://github.com/samuel/go-wave) next to this repository.
+
+```bash
+go build ./...
+go test ./...
+```
+
+## Commands
+
+`playmod` plays a song, or renders it to a 16-bit stereo WAV file with `-o`:
+
+```bash
+go run ./cmd/playmod file.mod
+go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-inter` | `linear` | Interpolation: `zerohold`, `linear`, `hermite`, `optimal`, or `sinc` |
+| `-oversample` | 1 | Oversample sample data 1× or 2× before playback |
+| `-pan` | 128 | Stereo separation, from 0 (mono) to 256 (hard left and right) |
+| `-start` | 0 | Song position to start at |
+| `-o` | | Write a WAV file instead of playing |
+| `-v` | | Log rows as they play |
+
+`mod-info` prints the format, title, channel, instrument, pattern, and position counts, and the
+effects used, for every module under a path, including inside ZIP files:
+
+```bash
+go run ./cmd/mod-info ~/music
+```
+
+## Packages
+
+- `gomod` (root) — `Load` detects the format and returns a `Module`, whose `NewPlayer` returns
+  a `Player`.
+- `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
+  panning, and soft clipping.
+- `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine.
+
+## Library use
+
+```go
+f, err := os.Open("song.mod")
+// ...
+m, err := gomod.Load(f, 1)
+// ...
+p, err := m.NewPlayer(48000, &mixer.PlayerOptions{Interpolation: mixer.Sinc})
+// ...
+buf := [][]float32{make([]float32, 1024), make([]float32, 1024)}
+for {
+	n, err := p.Process(buf)
+	// use buf[0][:n] and buf[1][:n]
+	if errors.Is(err, mixer.ErrEndOfSong) {
+		break
+	}
+}
+```

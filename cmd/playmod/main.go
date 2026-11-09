@@ -9,8 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/samuel/gomod"
 	"github.com/samuel/gomod/mixer"
-	"github.com/samuel/gomod/mod"
 	"samuelks.com/wave/wave"
 )
 
@@ -65,17 +65,20 @@ func run() error {
 	//nolint:errcheck // reading only, don't care about the error
 	defer file.Close()
 
-	modSong, err := mod.DecodeMod(file, *flagOversample)
+	song, err := gomod.Load(file, *flagOversample)
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("%2s %-25s %-8s\n", "#", "Name", "Finetune")
-	for i, inst := range modSong.Instruments {
-		fmt.Printf("%2d %-25s %-8d\n", i, inst.Name, inst.Finetune)
+	fmt.Printf("%s: %s, %d channels\n", song.Format(), song.Title(), song.Channels())
+	for i, name := range song.InstrumentNames() {
+		if name == "" {
+			continue
+		}
+		fmt.Printf("%2d %s\n", i+1, name)
 	}
 
-	player, err := mod.NewPlayer(modSong, outputSampleRate, &mixer.PlayerOptions{
+	player, err := song.NewPlayer(outputSampleRate, &mixer.PlayerOptions{
 		DefaultPan:    flagPan,
 		Interpolation: interp,
 	})
@@ -101,7 +104,7 @@ func run() error {
 }
 
 // writeWAV renders the song to a 16-bit stereo WAV file.
-func writeWAV(player *mod.Player, path string) error {
+func writeWAV(player gomod.Player, path string) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("failed to create file '%s': %w", path, err)
@@ -113,7 +116,7 @@ func writeWAV(player *mod.Player, path string) error {
 	return err
 }
 
-func renderWAV(player *mod.Player, f *os.File) error {
+func renderWAV(player gomod.Player, f *os.File) error {
 	w, err := wave.NewWriter(f, wave.Format{
 		SampleType:    wave.SampleTypePCM,
 		Channels:      2,
@@ -131,7 +134,7 @@ func renderWAV(player *mod.Player, f *os.File) error {
 	return err
 }
 
-func renderSamples(player *mod.Player, w *wave.Writer) error {
+func renderSamples(player gomod.Player, w *wave.Writer) error {
 	buf := [][]float32{
 		make([]float32, renderFrames),
 		make([]float32, renderFrames),
@@ -160,7 +163,7 @@ func renderSamples(player *mod.Player, w *wave.Writer) error {
 }
 
 // play streams the song to the default audio device until it ends or SIGINT.
-func play(player *mod.Player) error {
+func play(player gomod.Player) error {
 	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
 		return err

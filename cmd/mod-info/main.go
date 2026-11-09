@@ -9,10 +9,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
-	"github.com/samuel/gomod/mod"
+	"github.com/samuel/gomod"
 )
 
 const (
@@ -179,40 +178,19 @@ func main() {
 }
 
 func printModInfoFromReader(path string, r io.ReadSeeker) error {
-	m, err := mod.DecodeMod(r, 1)
+	m, err := gomod.Load(r, 1)
 	if err != nil {
-		return fmt.Errorf("mod load failed: %w", err)
+		return fmt.Errorf("load failed: %w", err)
 	}
 	printModInfo(path, m)
 	return nil
 }
 
-func printModInfo(path string, m *mod.Mod) {
-	fmt.Printf("%-25s %4s %-20s %2d channels %2d instruments %3d patterns %3d positions", filepath.Base(path), m.Type, m.Name, m.ChannelCount, len(m.Instruments), len(m.Patterns), len(m.PatternTable))
-	var effects []byte
-	for _, rows := range m.Patterns {
-		for _, channels := range rows {
-			for _, note := range channels {
-				if note.EffectCmd == 0 && note.EffectData == 0 {
-					continue
-				}
-				fx := byte(note.EffectCmd) << 4
-				if fx == 0xe0 {
-					fx |= byte(note.EffectData) >> 4
-				}
-				var found bool
-				if slices.Contains(effects, fx) {
-					found = true
-				}
-				if !found {
-					effects = append(effects, fx)
-				}
-			}
-		}
-	}
-	slices.Sort(effects)
-	for _, fx := range effects {
-		fmt.Printf(" %02X", fx)
+func printModInfo(path string, m gomod.Module) {
+	fmt.Printf("%-25s %-8s %-20s %2d channels %2d instruments %3d patterns %3d positions",
+		filepath.Base(path), m.Format(), m.Title(), m.Channels(), len(m.InstrumentNames()), m.PatternCount(), m.OrderCount())
+	for _, fx := range m.EffectsUsed() {
+		fmt.Printf(" %s", fx)
 	}
 	fmt.Println()
 }
