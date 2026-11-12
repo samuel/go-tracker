@@ -3,7 +3,7 @@ package mixer
 import (
 	"math"
 
-	"samuelks.com/dsp/dsp"
+	"samuelks.com/dsp"
 )
 
 // Voice plays one sample. It plays a range of a sample and then the loop, which can come from
@@ -167,11 +167,11 @@ func (v *Voice) interpolate(mode Interpolation) float32 {
 	case Hermite: // 4-point, 3rd-order Hermite (x-form)
 		var buf [4]float32
 		v.gather(buf[:], n-1)
-		return dsp.Hermite4p3o(buf[:], 1+float32(frac))
+		return dsp.InterpHermite4p3o(buf[:], 1+float32(frac))
 	case Optimal:
 		var buf [6]float32
 		v.gather(buf[:], n-2)
-		return dsp.Optimal2x6p5o(buf[:], 2+float32(frac))
+		return dsp.InterpOptimal2x6p5o(buf[:], 2+float32(frac))
 	case Sinc:
 		var buf [sincTaps]float32
 		v.gather(buf[:], n-(sincHalf-1))
@@ -186,6 +186,6 @@ func (v *Voice) interpolate(mode Interpolation) float32 {
 	default:
 		var buf [2]float32
 		v.gather(buf[:], n)
-		return dsp.Linear(buf[:], float32(frac))
+		return dsp.InterpLinear(buf[:], float32(frac))
 	}
 }

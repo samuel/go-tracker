@@ -3,7 +3,7 @@ package mixer
 import (
 	"slices"
 
-	"samuelks.com/dsp/dsp"
+	"samuelks.com/dsp"
 )
 
 type Interpolation int

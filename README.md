@@ -7,8 +7,7 @@ instruments are silent.
 
 ## Building
 
-Requires Go 1.27. `go.mod` replaces `samuelks.com/wave` with `../go-wave`, so check out
-[go-wave](https://github.com/samuel/go-wave) next to this repository.
+Requires Go 1.27.
 
 ```bash
 go build ./...

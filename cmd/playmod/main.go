@@ -11,7 +11,8 @@ import (
 
 	"github.com/samuel/gomod"
 	"github.com/samuel/gomod/mixer"
-	"samuelks.com/wave/wave"
+	"samuelks.com/dsp/pcm"
+	"samuelks.com/dsp/sampleio"
 )
 
 var (
@@ -120,40 +121,30 @@ func writeWAV(player gomod.Player, path string) error {
 }
 
 func renderWAV(player gomod.Player, f *os.File) error {
-	w, err := wave.NewWriter(f, wave.Format{
-		SampleType:    wave.SampleTypePCM,
-		Channels:      2,
-		SampleRate:    outputSampleRate,
-		BitsPerSample: 16,
-	})
+	w, err := sampleio.NewWriter(f, sampleio.WriterOptions{
+		Format:   pcm.I16LE,
+		Rate:     outputSampleRate,
+		Channels: 2})
 	if err != nil {
 		return err
 	}
 	err = renderSamples(player, w)
-	// Close writes the header, so the file stays valid when rendering fails.
+	// Close writes the header sizes, so the file stays valid when rendering fails.
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
 	return err
 }
 
-func renderSamples(player gomod.Player, w *wave.Writer) error {
+func renderSamples(player gomod.Player, w *sampleio.Writer) error {
 	buf := [][]float32{
 		make([]float32, renderFrames),
 		make([]float32, renderFrames),
 	}
-	i16Buf := make([]int16, 0, renderFrames*2)
 	for {
 		n, err := player.Process(buf)
 		if n != 0 {
-			i16Buf = i16Buf[:0]
-			for i := range n {
-				for _, b := range buf {
-					s := min(max(b[i], -1), 1)
-					i16Buf = append(i16Buf, int16(s*32767))
-				}
-			}
-			if err := w.WriteI16(i16Buf); err != nil {
+			if _, err := w.WritePlanar([][]float32{buf[0][:n], buf[1][:n]}); err != nil {
 				return err
 			}
 		}

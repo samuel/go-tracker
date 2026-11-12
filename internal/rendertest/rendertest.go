@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuel/gomod/mixer"
-	"samuelks.com/dsp/dsp"
+	"samuelks.com/dsp"
 )
 
 // Render renders p to the end of the song and returns the left and right channels. It fails
@@ -97,7 +97,7 @@ func PitchAgreement(a, b []float32, size int, minRMS float64) (agree, total int)
 		for i, v := range x {
 			buf[i] = float64(v) * window[i]
 		}
-		dsp.ForwardReal(fft, spec, buf)
+		fft.ForwardReal(spec, buf)
 		best, bin := 0.0, 0
 		// Skip DC and the lowest bins.
 		for k := 3; k <= size/2; k++ {

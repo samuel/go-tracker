@@ -11,8 +11,7 @@ import (
 	"strings"
 
 	"github.com/samuel/gomod/mixer"
-	"samuelks.com/dsp/dsp"
-	"samuelks.com/dsp/dsp/encoding"
+	"samuelks.com/dsp/pcm"
 )
 
 var ErrInvalidFormat = errors.New("s3m: invalid format")
@@ -378,20 +377,19 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) (*Instr
 
 	data := b[dataAt : dataAt+length*bytesPerFrame]
 	inst.Sample = make([]float32, length)
-	scale := float32(1.0 / 128)
 	switch {
 	case inst.Bits16 && signed:
-		encoding.I16LEToF32(inst.Sample, data)
-		scale = 1.0 / 32768
+		pcm.Decode(inst.Sample, data, pcm.I16LE)
 	case inst.Bits16:
-		encoding.U16LEToF32(inst.Sample, data)
-		scale = 1.0 / 32768
+		// pcm has no unsigned 16-bit format.
+		for i := range inst.Sample {
+			inst.Sample[i] = float32(int(binary.LittleEndian.Uint16(data[i*2:]))-32768) / 32768
+		}
 	case signed:
-		encoding.I8ToF32(inst.Sample, data)
+		pcm.Decode(inst.Sample, data, pcm.I8)
 	default:
-		encoding.U8ToF32(inst.Sample, data)
+		pcm.Decode(inst.Sample, data, pcm.U8)
 	}
-	dsp.VScale(inst.Sample, inst.Sample, scale)
 	if oversample > 1 {
 		inst.Sample = mixer.Oversample(inst.Sample, oversample)
 		inst.Length *= oversample

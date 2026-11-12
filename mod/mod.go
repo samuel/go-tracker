@@ -7,8 +7,7 @@ import (
 	"strconv"
 
 	"github.com/samuel/gomod/mixer"
-	"samuelks.com/dsp/dsp"
-	"samuelks.com/dsp/dsp/encoding"
+	"samuelks.com/dsp/pcm"
 )
 
 type Mod struct {
@@ -206,8 +205,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		}
 		data := buf[skip : skip+instrument.Length]
 		instrument.Sample = make([]float32, instrument.Length)
-		encoding.I8ToF32(instrument.Sample, data)
-		dsp.VScale(instrument.Sample, instrument.Sample, 1.0/128.0)
+		pcm.Decode(instrument.Sample, data, pcm.I8)
 		if upsample > 1 {
 			instrument.Sample = mixer.Oversample(instrument.Sample, upsample)
 			instrument.Length *= upsample
