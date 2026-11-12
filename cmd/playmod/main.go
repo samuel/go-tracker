@@ -121,7 +121,7 @@ func writeWAV(player gomod.Player, path string) error {
 }
 
 func renderWAV(player gomod.Player, f *os.File) error {
-	w, err := sampleio.NewWriter(f, sampleio.WriterOptions{
+	w, err := sampleio.NewWriter(f, sampleio.Layout{
 		Format:   pcm.I16LE,
 		Rate:     outputSampleRate,
 		Channels: 2})

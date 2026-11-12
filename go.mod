@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/ebitengine/oto/v3 v3.5.1
-	samuelks.com/dsp v0.0.0-20261112051939-f3babd9375ab
+	samuelks.com/dsp v0.0.0-20261112222911-363011529e80
 )
 
 require (

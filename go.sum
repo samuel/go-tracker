@@ -8,3 +8,5 @@ golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
 golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 samuelks.com/dsp v0.0.0-20261112051939-f3babd9375ab h1:H5LtrDzUhJTORS9vnjgTYEjWkNnVWHxpH3YisU/w3Uo=
 samuelks.com/dsp v0.0.0-20261112051939-f3babd9375ab/go.mod h1:WsGBiYx+094sfvWwgkwn+urX+f7irT6L9Fv7+ODMIM8=
+samuelks.com/dsp v0.0.0-20261112222911-363011529e80 h1:jrEMYfIcTkS2T1q8i6/5S8JRyqGv2ez0s7lLXpIAts0=
+samuelks.com/dsp v0.0.0-20261112222911-363011529e80/go.mod h1:WsGBiYx+094sfvWwgkwn+urX+f7irT6L9Fv7+ODMIM8=
