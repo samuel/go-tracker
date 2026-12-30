@@ -218,7 +218,7 @@ func (p *Player) setTempo(bpm uint8) {
 		return
 	}
 	//nolint:errcheck // bpm is above 0x20
-	p.mixer.SetBPM(int(bpm))
+	p.mixer.SetBPM(float64(bpm))
 }
 
 // patternLoop handles SBx: SB0 sets the loop start, and SBx repeats from it x times. All

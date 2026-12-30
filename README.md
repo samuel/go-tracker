@@ -29,7 +29,8 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-inter` | `linear` | Interpolation: `zerohold`, `linear`, `hermite`, `optimal`, or `sinc` |
 | `-oversample` | 1 | Oversample sample data 1× or 2× before playback |
 | `-pan` | 128 | Stereo separation, from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset |
-| `-start` | 0 | Song position to start at |
+| `-start` | 0 | Song position to start at, with the tempo and volumes that the song has there |
+| `-timing` | `auto` | How MOD files use Fxx: `cia` (ProTracker: F20 and above set the tempo, F00 ends the song), `vblank` (NoiseTracker: F20 and above set the speed, F00 is ignored), or `auto` to detect it |
 | `-o` | | Write a WAV file instead of playing |
 | `-v` | | Log rows as they play |
 

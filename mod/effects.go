@@ -1,34 +1,11 @@
 package mod
 
-// ProTracker period limits for slides.
-const (
-	minSlidePeriod = 113
-	maxSlidePeriod = 856
-)
-
 // ptVibratoTable is the ProTracker vibrato and tremolo sine table (half a period).
 var ptVibratoTable = [32]int{
 	0x00, 0x18, 0x31, 0x4A, 0x61, 0x78, 0x8D, 0xA1,
 	0xB4, 0xC5, 0xD4, 0xE0, 0xEB, 0xF4, 0xFA, 0xFD,
 	0xFF, 0xFD, 0xFA, 0xF4, 0xEB, 0xE0, 0xD4, 0xC5,
 	0xB4, 0xA1, 0x8D, 0x78, 0x61, 0x4A, 0x31, 0x18,
-}
-
-// ptPeriods is the ProTracker period table as laid out in memory: 16 finetunes (0 to 7,
-// then -8 to -1) of 36 notes and a 0, followed by the bytes ProTracker reads when an
-// arpeggio runs past the end of the table.
-var ptPeriods = func() []int {
-	var t []int
-	for _, row := range ptPeriodTable {
-		t = append(t, row[:]...)
-		t = append(t, 0)
-	}
-	return append(t, 774, 1800, 2314, 3087, 4113, 4627, 5400, 6426, 6940, 7713, 8739, 9253, 24625, 12851, 13365)
-}()
-
-// finetunePeriods returns the period table for the channel's finetune, starting at C-1.
-func (ch *channel) finetunePeriods() []int {
-	return ptPeriods[ptFinetuneRowIndex(ch.finetune)*37:]
 }
 
 func (ch *channel) setOutPeriod(period int) {
@@ -98,7 +75,7 @@ func (inst *Instrument) looped() bool {
 
 // setPeriod sets the period for the row's note and triggers it unless the note is delayed.
 func (ch *channel) setPeriod() {
-	ch.period = notePeriod(ch.notePeriod, ch.finetune)
+	ch.period = ch.player.periods.note(ch.notePeriod, ch.finetune)
 	if ch.cmd&0xff0 != 0xed0 {
 		if ch.waveControl&0x04 == 0 {
 			ch.vibratoPos = 0
@@ -109,19 +86,6 @@ func (ch *channel) setPeriod() {
 		ch.trigger()
 	}
 	ch.checkMoreEffects()
-}
-
-// notePeriod returns the period for a note at the given finetune. Notes outside the
-// ProTracker range play their period unchanged.
-func notePeriod(note, finetune int) int {
-	if note < minSlidePeriod || note > maxSlidePeriod {
-		return note
-	}
-	i := 0
-	for note < ptPeriods[i] {
-		i++
-	}
-	return ptPeriods[ptFinetuneRowIndex(finetune)*37+i]
 }
 
 // trigger starts the instrument's sample from the channel's start position.
@@ -175,16 +139,7 @@ func (ch *channel) checkMoreEffects() {
 		ch.extendedEffects()
 		return
 	case fxSetSpeed:
-		switch p := ch.param(); {
-		case p == 0:
-			player.stop = true
-		case p < 32:
-			player.speed = p
-			player.tick = 0
-		default:
-			//nolint:errcheck // p is at least 32
-			player.SetBPM(p)
-		}
+		player.fxxCommand(ch.param())
 		return
 	case fxSetVolume:
 		ch.volume = min(ch.param(), 64)
@@ -359,8 +314,9 @@ func (ch *channel) arpeggio() {
 	case 2:
 		step = ch.param() & 0xf
 	}
-	periods := ch.finetunePeriods()
-	for i := range 37 {
+	periods, notes := ch.player.periods.row(ch.finetune)
+	// The entry after the last note is included.
+	for i := range notes + 1 {
 		if ch.period >= periods[i] {
 			ch.setOutPeriod(periods[i+step])
 			return
@@ -368,39 +324,20 @@ func (ch *channel) arpeggio() {
 	}
 }
 
-// slideUp lowers the period. Like ProTracker, the limit check ignores the sign, so a
-// period that goes below zero isn't clamped.
+// slideUp lowers the period.
 func (ch *channel) slideUp(amount int) {
-	ch.period -= amount
-	if ch.period&0xfff < minSlidePeriod {
-		ch.period = ch.period&^0xfff | minSlidePeriod
-	}
+	ch.period = ch.player.periods.slideUp(ch.period, amount)
 	ch.setOutPeriod(ch.period & 0xfff)
 }
 
 func (ch *channel) slideDown(amount int) {
-	ch.period += amount
-	if ch.period&0xfff > maxSlidePeriod {
-		ch.period = ch.period&^0xfff | maxSlidePeriod
-	}
+	ch.period = ch.player.periods.slideDown(ch.period, amount)
 	ch.setOutPeriod(ch.period & 0xfff)
 }
 
 // setTonePorta sets the tone portamento target from the row's note.
 func (ch *channel) setTonePorta() {
-	periods := ch.finetunePeriods()
-	i := 0
-	for ch.notePeriod < periods[i] {
-		i++
-		if i >= 37 {
-			i = 35
-			break
-		}
-	}
-	if ch.finetune < 0 && i > 0 {
-		i--
-	}
-	ch.wantedPeriod = periods[i]
+	ch.wantedPeriod = ch.player.periods.portaTarget(ch.notePeriod, ch.finetune)
 	ch.portaUp = false
 	if ch.period == ch.wantedPeriod {
 		ch.wantedPeriod = 0
@@ -430,16 +367,7 @@ func (ch *channel) tonePortamento() {
 		ch.setOutPeriod(ch.period)
 		return
 	}
-	periods := ch.finetunePeriods()
-	i := 0
-	for ch.period < periods[i] {
-		i++
-		if i >= 37 {
-			i = 35
-			break
-		}
-	}
-	ch.setOutPeriod(periods[i])
+	ch.setOutPeriod(ch.player.periods.glissando(ch.period, ch.finetune))
 }
 
 // lfo returns the vibrato or tremolo waveform value (0 to 255) at the position, for

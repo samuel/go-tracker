@@ -25,6 +25,11 @@ type Voice struct {
 	pan    float32
 }
 
+// Reset returns the voice to its initial state.
+func (v *Voice) Reset() {
+	*v = Voice{}
+}
+
 // Trigger starts playing sample from start until end, followed by the loop. Arguments are
 // clamped so that start is at least 0 and end is at least start.
 func (v *Voice) Trigger(sample []float32, start, end int) {
@@ -95,6 +100,7 @@ func (v *Voice) Pos() float64      { return v.pos }
 func (v *Voice) End() float64      { return v.end }
 func (v *Voice) Sample() []float32 { return v.sample }
 func (v *Voice) Delta() float64    { return v.delta }
+func (v *Voice) Pan() float32      { return v.pan }
 func (v *Voice) Loop() ([]float32, int, int) {
 	return v.loopSample, v.loopStart, v.loopEnd
 }

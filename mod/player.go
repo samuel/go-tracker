@@ -18,6 +18,8 @@ const (
 	rowLogFormat = "%2d %2d"
 	panningRange = 256
 	defaultPan   = panningRange / 2
+	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
+	maxSeekTicks = 5_000_000
 )
 
 const (
@@ -48,7 +50,7 @@ type channel struct {
 	triggered bool // a note has started on this channel
 	outPeriod int
 	outVolume int
-	panning   int
+	panning   int // from -panningRange to panningRange, before the separation
 
 	// Effect state.
 	wantedPeriod int
@@ -69,10 +71,13 @@ type Player struct {
 	mod              *Mod
 	mixer            *mixer.Mixer
 	outputSampleRate int
-	bpm              int
+	bpm              float64
 	speed            int
 	tick             int
 	opts             mixer.PlayerOptions
+	separation       int // 0 to panningRange, scales all panning
+	timing           mixer.Timing
+	periods          *periodTable
 	channels         []*channel
 	logf             mixer.LoggerFunc
 
@@ -95,6 +100,8 @@ type Player struct {
 	loops       *mixer.LoopDetector
 	loopState   []byte // buffer for songLooped
 	ended       bool
+	// seeking runs the song without output. It ignores the Loop option.
+	seeking bool
 }
 
 // amigaFilter is the Amiga's fixed one-pole low-pass output filter, which E0x turns on
@@ -116,7 +123,7 @@ func (f *amigaFilter) Filter(left, right float32) (float32, float32) {
 }
 
 // NewPlayer returns a player for the mod. Channels follow the Amiga left, right, right, left
-// layout, and a nil DefaultPan option uses 128.
+// layout, and a nil DefaultPan option uses 128. DefaultPan also scales the panning commands.
 func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Player, error) {
 	if err := validateMod(mod); err != nil {
 		return nil, err
@@ -128,11 +135,10 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 	if opt != nil {
 		opts = *opt
 	}
-	pan := defaultPan
+	separation := defaultPan
 	if opts.DefaultPan != nil {
-		pan = max(0, min(panningRange, *opts.DefaultPan))
+		separation = max(0, min(panningRange, *opts.DefaultPan))
 	}
-	opts.DefaultPan = &pan
 	fc := 3270.0
 	t := math.Tan(math.Pi * fc / float64(outputSampleRate))
 	m, err := mixer.NewMixer(outputSampleRate, mod.ChannelCount, DefaultBPM, &opts)
@@ -147,36 +153,65 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 		mod:              mod,
 		mixer:            m,
 		outputSampleRate: outputSampleRate,
-		bpm:              DefaultBPM,
-		jumpPosition:     -1,
 		opts:             opts,
+		separation:       separation,
+		timing:           opts.Timing,
+		periods:          periodsForType(mod.Type),
 		logf:             func(string, ...any) {},
-		amigaFilter:      amigaFilter{enabled: true, coeff: t / (1 + t)},
+		amigaFilter:      amigaFilter{coeff: t / (1 + t)},
 		loops:            mixer.NewLoopDetector(rows),
 	}
 	m.SetGain(float32(2.0) / float32(mod.ChannelCount))
 	m.SetPostFilter(&player.amigaFilter)
-	if err := player.SetSpeed(DefaultSpeed); err != nil {
-		return nil, err
-	}
-	// The next Tick starts a new row.
-	player.tick = player.speed - 1
 	for i := range mod.ChannelCount {
-		ch := &channel{player: player, voice: m.Voice(i), panning: pan}
-		if i%4 == 0 || i%4 == 3 {
-			ch.panning = -pan
-		}
-		player.channels = append(player.channels, ch)
+		player.channels = append(player.channels, &channel{player: player, voice: m.Voice(i)})
 	}
-	player.syncVoices()
+	if player.timing == mixer.TimingAuto {
+		player.timing = player.detectTiming()
+	}
+	player.reset()
 	return player, nil
+}
+
+// reset returns to the start of the song. The next tick plays the first row.
+func (player *Player) reset() {
+	player.speed = DefaultSpeed
+	player.setTempo(initialTempo(player.mod))
+	player.amigaFilter.enabled = true
+	player.amigaFilter.left, player.amigaFilter.right = 0, 0
+	for i, ch := range player.channels {
+		ch.voice.Reset()
+		*ch = channel{player: player, voice: ch.voice, panning: panningRange}
+		if i%4 == 0 || i%4 == 3 {
+			ch.panning = -panningRange
+		}
+	}
+	player.start(0, 0)
+	player.syncVoices()
+}
+
+// start makes the next tick play the given song position and row.
+func (player *Player) start(position, row int) {
+	player.position = position
+	player.row = row
+	player.tick = player.speed - 1
+	player.breakRow = 0
+	player.loopJump = false
+	player.positionJump = false
+	player.jumpPosition = -1
+	player.patternDelay = 0
+	player.patternDelayLeft = 0
+	player.stop = false
+	player.ended = false
+	player.loops.Reset()
+	player.mixer.ResetClock()
 }
 
 // syncVoices passes the channels' volume and panning to their voices.
 func (player *Player) syncVoices() {
 	for _, ch := range player.channels {
 		ch.voice.SetVolume(float32(ch.outVolume) / 64)
-		ch.voice.SetPan(float32(ch.panning) / panningRange)
+		ch.voice.SetPan(float32(ch.panning*player.separation) / (panningRange * panningRange))
 	}
 }
 
@@ -230,7 +265,9 @@ func validateMod(mod *Mod) error {
 	return nil
 }
 
-// Seek positions playback so that the next tick starts the given song position and row.
+// Seek positions playback so that the next tick starts the given song position and row. It runs
+// the song up to there to restore its state, such as the tempo and volumes. Notes from before the
+// row don't sound. A row that the song doesn't play starts with the initial state.
 func (player *Player) Seek(position, row int) error {
 	if position < 0 || position >= len(player.mod.PatternTable) {
 		return fmt.Errorf("gomod: seek position %d out of range [0,%d)", position, len(player.mod.PatternTable))
@@ -238,24 +275,35 @@ func (player *Player) Seek(position, row int) error {
 	if row < 0 || row >= rowsPerPattern {
 		return fmt.Errorf("gomod: seek row %d out of range [0,%d)", row, rowsPerPattern)
 	}
-	player.position = position
-	player.row = row
-	player.tick = player.speed - 1
-	player.mixer.ResetClock()
-	player.breakRow = 0
-	player.loopJump = false
-	player.positionJump = false
-	player.jumpPosition = -1
-	player.patternDelay = 0
-	player.patternDelayLeft = 0
-	player.stop = false
-	player.ended = false
-	player.loops.Reset()
-	for _, ch := range player.channels {
-		ch.loopRow = 0
-		ch.loopCount = 0
+	player.reset()
+	player.seeking = true
+	logf := player.logf
+	player.logf = func(string, ...any) {}
+	found := false
+	for ticks := 0; ticks < maxSeekTicks && !found; ticks++ {
+		found = player.atRow(position, row)
+		if !found && player.Tick() != nil {
+			break
+		}
 	}
+	player.logf = logf
+	player.seeking = false
+	if !found {
+		player.reset()
+		player.start(position, row)
+	}
+	for _, ch := range player.channels {
+		ch.voice.Stop()
+		ch.triggered = false
+	}
+	player.mixer.ResetClock()
 	return nil
+}
+
+// atRow reports whether the next tick reads the row.
+func (player *Player) atRow(position, row int) bool {
+	return player.position == position && player.row == row && !player.positionJump &&
+		player.tick+1 >= player.speed && player.patternDelayLeft == 0
 }
 
 // instrumentForNote returns the instrument for a 1-based note instrument number,
@@ -322,11 +370,14 @@ func (player *Player) SetBPM(bpm int) error {
 	if bpm < 1 {
 		return fmt.Errorf("gomod: invalid BPM %d", bpm)
 	}
-	if err := player.mixer.SetBPM(bpm); err != nil {
-		return err
-	}
-	player.bpm = bpm
+	player.setTempo(float64(bpm))
 	return nil
+}
+
+func (player *Player) setTempo(bpm float64) {
+	//nolint:errcheck // callers pass a positive tempo
+	player.mixer.SetBPM(bpm)
+	player.bpm = bpm
 }
 
 // Tick advances playback by one tick. The first tick of a row reads the row's notes.
@@ -364,10 +415,14 @@ func (player *Player) advance() error {
 
 func (player *Player) rowTick() error {
 	if player.patternDelayLeft == 0 {
+		loop := player.opts.Loop && !player.seeking
 		if player.position >= len(player.mod.PatternTable) {
-			return player.endOfSong()
+			if !loop {
+				return player.endOfSong()
+			}
+			player.position = 0
 		}
-		if !player.opts.Loop && player.songLooped() {
+		if !loop && player.songLooped() {
 			return player.endOfSong()
 		}
 		player.playPosition = player.position

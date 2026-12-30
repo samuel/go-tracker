@@ -184,8 +184,8 @@ func TestNewPlayerOptions(t *testing.T) {
 	if !p.opts.NoGainLimit || !p.opts.Loop {
 		t.Errorf("options not stored: %+v", p.opts)
 	}
-	if *p.opts.DefaultPan != defaultPan {
-		t.Errorf("DefaultPan = %d, want %d", *p.opts.DefaultPan, defaultPan)
+	if p.separation != defaultPan {
+		t.Errorf("DefaultPan = %d, want %d", p.separation, defaultPan)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestSetSpeedAndBPMValidation(t *testing.T) {
 		}
 	}
 	if p.speed != DefaultSpeed || p.bpm != DefaultBPM {
-		t.Errorf("invalid values changed state: speed=%d bpm=%d", p.speed, p.bpm)
+		t.Errorf("invalid values changed state: speed=%d bpm=%v", p.speed, p.bpm)
 	}
 }
 

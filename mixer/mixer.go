@@ -5,6 +5,7 @@ package mixer
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 var ErrEndOfSong = errors.New("mixer: end of song")
@@ -19,9 +20,32 @@ type PlayerOptions struct {
 	Interpolation Interpolation
 	// NoGainLimit disables soft clipping. Set to true when the caller will handle out of range samples.
 	NoGainLimit bool
-	// Loop continues playback when the song jumps back to a row it already played. By default
-	// the player returns ErrEndOfSong at that point.
+	// Loop repeats the song until the caller stops: playback continues when the song jumps back
+	// to a row it already played, and starts over at the end of the order list. By default the
+	// player returns ErrEndOfSong at both points. Commands that stop the song still do.
 	Loop bool
+	// Timing is how MOD files interpret the Fxx command. Other formats ignore it.
+	Timing Timing
+}
+
+// Timing is how MOD files interpret the Fxx command, which depends on the tracker.
+type Timing int
+
+const (
+	// TimingAuto detects the timing from the file.
+	TimingAuto Timing = iota
+	// TimingCIA is ProTracker's default: F20 and above set the tempo, and F00 ends the song.
+	TimingCIA
+	// TimingVBlank is NoiseTracker's timing: the tempo is fixed, F20 and above set the speed,
+	// and F00 is ignored.
+	TimingVBlank
+)
+
+// TimingFromName maps names for user interfaces to timings.
+var TimingFromName = map[string]Timing{
+	"auto":   TimingAuto,
+	"cia":    TimingCIA,
+	"vblank": TimingVBlank,
 }
 
 // Sequencer advances a song by one tick. Changes it makes to voices and the tempo during Tick
@@ -35,7 +59,9 @@ type Player interface {
 	// Process fills out (one slice per output channel) and returns the frames written. It
 	// returns ErrEndOfSong when the song ends.
 	Process(out [][]float32) (int, error)
-	// Seek moves playback to row of the order list entry order.
+	// Seek moves playback to row of the order list entry order. The song state, such as the
+	// tempo and volumes, is the same as when playing from the start, but notes that began
+	// earlier don't sound. A row that the song never plays starts with the initial state.
 	Seek(order, row int) error
 	// SetLogger sets the function that logs rows as they play. Nil turns logging off.
 	SetLogger(fn LoggerFunc)
@@ -54,13 +80,13 @@ type Mixer struct {
 	noGainLimit       bool
 	gain              float32
 	post              StereoFilter
-	samplesPerTick    int
+	samplesPerTick    float64
 	samplesToNextTick int
+	tickFraction      float64 // part of a sample carried over to the next tick
 }
 
-// NewMixer returns a mixer with the given number of voices and tempo. The first tick runs
-// after one tick of output.
-func NewMixer(outputRate, voices, bpm int, opts *PlayerOptions) (*Mixer, error) {
+// NewMixer returns a mixer with the given number of voices and tempo.
+func NewMixer(outputRate, voices int, bpm float64, opts *PlayerOptions) (*Mixer, error) {
 	if outputRate <= 0 {
 		return nil, fmt.Errorf("mixer: invalid output sample rate %d", outputRate)
 	}
@@ -78,7 +104,6 @@ func NewMixer(outputRate, voices, bpm int, opts *PlayerOptions) (*Mixer, error) 
 	if err := m.SetBPM(bpm); err != nil {
 		return nil, err
 	}
-	m.samplesToNextTick = m.samplesPerTick
 	return m, nil
 }
 
@@ -92,11 +117,11 @@ func (m *Mixer) OutputRate() int {
 
 // SetBPM sets the tempo, which determines the tick duration. Called during a tick, it
 // changes the length of the next tick.
-func (m *Mixer) SetBPM(bpm int) error {
-	if bpm < 1 {
-		return fmt.Errorf("mixer: invalid BPM %d", bpm)
+func (m *Mixer) SetBPM(bpm float64) error {
+	if !(bpm > 0) || math.IsInf(bpm, 0) {
+		return fmt.Errorf("mixer: invalid BPM %v", bpm)
 	}
-	m.samplesPerTick = m.outputRate * 60 / (24 * bpm)
+	m.samplesPerTick = float64(m.outputRate) * 60 / (24 * bpm)
 	return nil
 }
 
@@ -113,6 +138,7 @@ func (m *Mixer) SetPostFilter(f StereoFilter) {
 // ResetClock makes the next Process call start with a tick.
 func (m *Mixer) ResetClock() {
 	m.samplesToNextTick = 0
+	m.tickFraction = 0
 }
 
 // Process fills the two output buffers, calling seq.Tick at the start of each tick. It
@@ -126,7 +152,9 @@ func (m *Mixer) Process(out [][]float32, seq Sequencer) (int, error) {
 	}
 	for s := range out[0] {
 		if m.samplesToNextTick <= 0 {
-			m.samplesToNextTick = m.samplesPerTick
+			whole, fraction := math.Modf(m.samplesPerTick + m.tickFraction)
+			m.samplesToNextTick = int(whole)
+			m.tickFraction = fraction
 			if err := seq.Tick(); err != nil {
 				return s, err
 			}

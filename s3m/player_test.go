@@ -763,3 +763,60 @@ func TestInstrumentOnStoppedChannel(t *testing.T) {
 		t.Error("ended sample restarted")
 	}
 }
+
+func TestSeekRestoresState(t *testing.T) {
+	inst := &Instrument{Type: InstrumentSample, Volume: 48, C2Spd: 8363, Length: 100, Loop: true, LoopEnd: 100, Sample: make([]float32, 100)}
+	m := testModule(2, []*Instrument{inst}, [][]Note{
+		{{Note: NewNote(4, 0), Instrument: 1, Command: cmdSpeed, Info: 3}, {Command: cmdTempo, Info: 200}},
+		{{}, {Command: cmdGlobalVol, Info: 32}},
+	}, [][]Note{{}, {{Note: NewNote(5, 0)}}}, [][]Note{})
+	m.Orders = []int{0, 1}
+	for _, loop := range []bool{false, true} {
+		p := newTestPlayer(t, m, &mixer.PlayerOptions{Loop: loop})
+		if err := p.Seek(1, 0); err != nil {
+			t.Fatal(err)
+		}
+		if p.speed != 3 || p.globalVolume != 32 || p.channels[0].volume != 48 {
+			t.Errorf("speed %d, global volume %d, channel volume %d, want 3, 32, 48", p.speed, p.globalVolume,
+				p.channels[0].volume)
+		}
+		tickN(t, p, 1)
+		if p.channels[0].voice.Playing() {
+			t.Error("a voice plays after the seek")
+		}
+		tickN(t, p, 3)
+		if !p.channels[0].voice.Playing() {
+			t.Error("the note after the seek doesn't play")
+		}
+		// The remaining 64 rows at speed 3 and tempo 200.
+		if err := p.Seek(1, 0); err != nil {
+			t.Fatal(err)
+		}
+		if !loop {
+			buf := [][]float32{make([]float32, 100), make([]float32, 100)}
+			n := 0
+			for {
+				c, err := p.Process(buf)
+				n += c
+				if errors.Is(err, mixer.ErrEndOfSong) {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, want := float64(n)/44100, 64*3*2.5/200; math.Abs(got-want) > 0.02 {
+				t.Errorf("order 1 plays for %v s, want %v", got, want)
+			}
+		}
+	}
+
+	// An order entry that the song doesn't reach starts with the initial state.
+	m.Patterns[0][5][0] = Note{Command: cmdJump, Info: 0}
+	p := newTestPlayer(t, m, nil)
+	if err := p.Seek(1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if p.speed != m.InitialSpeed || p.ord != 2 || p.row != 2 {
+		t.Errorf("speed %d order %d row %d, want %d, 2, 2", p.speed, p.ord, p.row, m.InitialSpeed)
+	}
+}

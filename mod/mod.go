@@ -279,6 +279,9 @@ type tagLayout struct {
 	paired bool
 	// extraHeader is written between the type tag and the patterns.
 	extraHeader string
+	// wideRange means that the file comes from a PC tracker with notes outside ProTracker's
+	// three octaves.
+	wideRange bool
 }
 
 // storedChannels returns the number of channels in each stored pattern.
@@ -297,8 +300,10 @@ func layoutForTag(tag string) (tagLayout, bool) {
 		return tagLayout{channels: 4}, true
 	case "CD61":
 		return tagLayout{channels: 6}, true
-	case "OKTA", "OCTA", "CD81", "WARD":
+	case "OKTA", "OCTA", "CD81":
 		return tagLayout{channels: 8}, true
+	case "WARD":
+		return tagLayout{channels: 8, wideRange: true}, true
 	case "FLT8", "EXO8":
 		return tagLayout{channels: 8, paired: true}, true
 	case "FA04", "FA05", "FA06", "FA07", "FA08":
@@ -326,7 +331,7 @@ func layoutForTag(tag string) (tagLayout, bool) {
 	}
 	// A count of 0 is still a tag, so it isn't read as a Soundtracker mod.
 	n, _ := strconv.Atoi(digits)
-	return tagLayout{channels: n}, true
+	return tagLayout{channels: n, wideRange: true}, true
 }
 
 const (

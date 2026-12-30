@@ -1,6 +1,7 @@
 package s3m
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -22,6 +23,8 @@ const (
 	maxChanVolume = 63
 	// minTempo is the largest Txx value that ST3 ignores on a Sound Blaster.
 	minTempo = 0x20
+	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
+	maxSeekTicks = 5_000_000
 	// rowLogFormat is the logger format for the start of a row, with the order and row.
 	rowLogFormat = "%3d %2d"
 )
@@ -135,7 +138,11 @@ type Player struct {
 	order []*channel
 	logf  mixer.LoggerFunc
 	loops *mixer.LoopDetector
-	ended bool
+	// loopState is a buffer for songLooped.
+	loopState []byte
+	ended     bool
+	// seeking runs the song without output. It ignores the Loop option.
+	seeking bool
 
 	flags          uint16
 	amigaLimits    bool
@@ -178,11 +185,7 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 	if opt != nil {
 		opts = *opt
 	}
-	tempo := m.InitialTempo
-	if tempo <= minTempo {
-		tempo = defaultTempo
-	}
-	mx, err := mixer.NewMixer(outputSampleRate, len(m.ChannelSettings), tempo, &opts)
+	mx, err := mixer.NewMixer(outputSampleRate, len(m.ChannelSettings), defaultTempo, &opts)
 	if err != nil {
 		return nil, err
 	}
@@ -200,10 +203,6 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		logf:       func(string, ...any) {},
 		loops:      mixer.NewLoopDetector(rows),
 		flags:      m.Flags,
-		speed:      defaultSpeed,
-	}
-	if m.InitialSpeed != 0 && m.InitialSpeed != 255 {
-		p.speed = m.InitialSpeed
 	}
 	p.amigaLimits = p.flags&FlagAmigaLimits != 0
 	p.fastVolSlides = p.flags&FlagST300Slides != 0 || m.Version == 0x1300
@@ -212,8 +211,6 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 	if p.amigaLimits {
 		p.minPeriod, p.maxPeriod = minAmigaPeriod, maxAmigaPeriod
 	}
-	p.setGlobalVolume(uint8(m.GlobalVolume))
-
 	stereo, masterVolume := masterVolume(m)
 	p.stereo = stereo
 	p.separation = 1
@@ -226,10 +223,7 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		mx.SetGain(float32(masterVolume) / 64)
 	}
 	for i, cs := range m.ChannelSettings {
-		ch := &channel{voice: mx.Voice(i), adlib: cs.AdLib(), active: true}
-		p.setPan(ch, float32(cs.Pan)*2/15-1)
-		p.channels = append(p.channels, ch)
-		p.resetChannel(ch)
+		p.channels = append(p.channels, &channel{voice: mx.Voice(i), adlib: cs.AdLib()})
 	}
 	p.order = make([]*channel, 0, len(p.channels))
 	for s := range 0x80 {
@@ -239,10 +233,29 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 			}
 		}
 	}
+	p.reset()
 	if err := p.start(0, 0); err != nil {
 		return nil, err
 	}
 	return p, nil
+}
+
+// reset restores the initial state of the song and its channels.
+func (p *Player) reset() {
+	p.speed = defaultSpeed
+	if s := p.module.InitialSpeed; s != 0 && s != 255 {
+		p.speed = s
+	}
+	p.setTempo(defaultTempo)
+	p.setTempo(uint8(p.module.InitialTempo))
+	p.setGlobalVolume(uint8(p.module.GlobalVolume))
+	p.slideType = 0
+	for i, ch := range p.channels {
+		ch.voice.Reset()
+		*ch = channel{voice: ch.voice, adlib: ch.adlib, active: true}
+		p.setPan(ch, float32(p.module.ChannelSettings[i].Pan)*2/15-1)
+		p.resetChannel(ch)
+	}
 }
 
 // masterVolume returns whether the module plays in stereo and its master volume (16–127),
@@ -325,7 +338,9 @@ func (p *Player) start(ord, row int) error {
 	return err
 }
 
-// Seek moves playback to row of order entry ord. Marker entries skip ahead as in playback.
+// Seek moves playback to row of order entry ord. Marker entries skip ahead as in playback. It
+// runs the song up to there to restore its state, such as the tempo and volumes. Notes from
+// before the row don't sound. A row that the song doesn't play starts with the initial state.
 func (p *Player) Seek(ord, row int) error {
 	if ord < 0 || ord >= len(p.module.Orders) {
 		return fmt.Errorf("s3m: seek order %d out of range [0,%d)", ord, len(p.module.Orders))
@@ -333,7 +348,59 @@ func (p *Player) Seek(ord, row int) error {
 	if row < 0 || row >= RowsPerPattern {
 		return fmt.Errorf("s3m: seek row %d out of range [0,%d)", row, RowsPerPattern)
 	}
-	return p.start(ord, row)
+	p.reset()
+	if err := p.start(ord, row); err != nil || p.ended {
+		return err
+	}
+	// Marker entries are skipped now.
+	found, err := p.run(p.ord, row)
+	if err != nil {
+		return err
+	}
+	if !found {
+		p.reset()
+		if err := p.start(ord, row); err != nil {
+			return err
+		}
+	}
+	for _, ch := range p.channels {
+		ch.voice.Stop()
+	}
+	p.mixer.ResetClock()
+	return nil
+}
+
+// run plays the song from the start without output until the next tick reads row of the order entry
+// before ord. It reports false if the song ends first.
+func (p *Player) run(ord, row int) (bool, error) {
+	p.seeking = true
+	logf := p.logf
+	p.logf = func(string, ...any) {}
+	defer func() {
+		p.seeking = false
+		p.logf = logf
+	}()
+	p.reset()
+	if err := p.start(0, 0); err != nil {
+		return false, err
+	}
+	for range maxSeekTicks {
+		if p.ended {
+			return false, nil
+		}
+		if p.ord == ord && p.row == row && p.tick == 0 && p.patternDelay == 0 {
+			return true, nil
+		}
+		if err := p.Tick(); err != nil && !errors.Is(err, mixer.ErrEndOfSong) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// looping reports whether the song repeats at its end.
+func (p *Player) looping() bool {
+	return p.opts.Loop && !p.seeking
 }
 
 // SetLogger sets the function that logs rows as they play. Nil turns logging off.
@@ -447,7 +514,7 @@ func (p *Player) nextOrder() error {
 			continue
 		}
 		if o == OrderEnd {
-			if !p.opts.Loop {
+			if !p.looping() {
 				return mixer.ErrEndOfSong
 			}
 			p.ord = 0
@@ -475,8 +542,7 @@ func (p *Player) doNotes() error {
 	if p.pattern >= len(p.module.Patterns) {
 		return nil
 	}
-	// Rows replayed by a pattern loop (SBx) aren't a song loop.
-	if p.loops.Visit(p.ord-1, p.row) && !p.opts.Loop && p.loopCount == 0 {
+	if !p.looping() && p.songLooped() {
 		return mixer.ErrEndOfSong
 	}
 	row := p.module.Patterns[p.pattern][p.row]
@@ -509,6 +575,22 @@ func (p *Player) doNotes() error {
 	}
 	p.logf("\n")
 	return nil
+}
+
+// songLooped records the row about to play and reports whether the song repeats from here. Rows
+// replayed by a pattern loop (SBx) aren't a song loop. A jump out of a loop can leave its count
+// set, so while a loop is active the song repeats once the whole sequencing state is the same as
+// before.
+func (p *Player) songLooped() bool {
+	visited := p.loops.Visit(p.ord-1, p.row)
+	if p.loopCount == 0 {
+		return visited
+	}
+	p.loopState = p.loopState[:0]
+	for _, v := range [...]int{p.ord, p.row, p.loopCount, p.loopStart, p.jumpToOrder, p.breakPattern, p.startRow} {
+		p.loopState = binary.LittleEndian.AppendUint16(p.loopState, uint16(v))
+	}
+	return p.loops.VisitState(p.loopState)
 }
 
 // newNote plays the row's note. A note with a note delay (SDx) waits until the delay calls it
