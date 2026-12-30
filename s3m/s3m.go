@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/samuel/gomod/internal/text"
 	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/pcm"
 )
@@ -469,14 +470,14 @@ func cString(b []byte) string {
 // Format returns "S3M".
 func (m *Module) Format() string { return "S3M" }
 
-func (m *Module) Title() string { return m.Name }
+func (m *Module) Title() string { return text.CP437(m.Name) }
 
 func (m *Module) Channels() int { return len(m.ChannelSettings) }
 
 func (m *Module) InstrumentNames() []string {
 	names := make([]string, len(m.Instruments))
 	for i, inst := range m.Instruments {
-		names[i] = inst.Name
+		names[i] = text.CP437(inst.Name)
 	}
 	return names
 }

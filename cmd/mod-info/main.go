@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/samuel/gomod"
+	"github.com/samuel/gomod/internal/text"
 )
 
 const (
@@ -21,7 +22,63 @@ const (
 	maxZIPDepth = 4
 )
 
-func walkZIP(r io.ReaderAt, size int64, depth int) error {
+// scanner prints a line for each module file. It continues after files that it can't read.
+type scanner struct {
+	out io.Writer
+	// failed is the number of files that couldn't be read.
+	failed int
+}
+
+func (s *scanner) printf(format string, args ...any) {
+	//nolint:errcheck // terminal output, nothing to do on failure
+	fmt.Fprintf(s.out, format, args...)
+}
+
+func (s *scanner) fail(path string, err error) {
+	s.failed++
+	// The error can contain names from the file.
+	s.printf("%s: %s\n", text.Printable(path), text.Printable(err.Error()))
+}
+
+// scan reads the files in path, which is a file or directory.
+func (s *scanner) scan(path string) error {
+	return filepath.Walk(path, func(path string, info fs.FileInfo, err error) error {
+		if err != nil {
+			s.fail(path, err)
+			return nil
+		}
+		if ext := moduleExt(path); ext != "" && !info.IsDir() {
+			if err := s.scanFile(path, ext, info.Size()); err != nil {
+				s.fail(path, err)
+			}
+		}
+		return nil
+	})
+}
+
+// moduleExt returns the lowercase extension of path if it is a file to scan.
+func moduleExt(path string) string {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".zip", ".mod", ".s3m":
+		return ext
+	}
+	return ""
+}
+
+func (s *scanner) scanFile(path, ext string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	//nolint:errcheck // read-only, so a close error can't affect the scan
+	defer f.Close()
+	if ext == ".zip" {
+		return s.scanZIP(path, f, size, 1)
+	}
+	return s.scanModule(path, f)
+}
+
+func (s *scanner) scanZIP(path string, r io.ReaderAt, size int64, depth int) error {
 	if depth > maxZIPDepth {
 		return fmt.Errorf("ZIP files nested more than %d deep", maxZIPDepth)
 	}
@@ -30,18 +87,17 @@ func walkZIP(r io.ReaderAt, size int64, depth int) error {
 		return err
 	}
 	for _, f := range zr.File {
-		ext := strings.ToLower(filepath.Ext(f.Name))
-		if ext != ".zip" && ext != ".mod" && ext != ".s3m" {
-			continue
-		}
-		if err := walkZIPMember(f, ext, depth); err != nil {
-			return fmt.Errorf("%s: %w", f.Name, err)
+		if ext := moduleExt(f.Name); ext != "" {
+			name := path + ": " + f.Name
+			if err := s.scanZIPMember(name, f, ext, depth); err != nil {
+				s.fail(name, err)
+			}
 		}
 	}
 	return nil
 }
 
-func walkZIPMember(f *zip.File, ext string, depth int) error {
+func (s *scanner) scanZIPMember(name string, f *zip.File, ext string, depth int) error {
 	if f.UncompressedSize64 > maxMemberSize {
 		return fmt.Errorf("size %d is over the limit of %d bytes", f.UncompressedSize64, maxMemberSize)
 	}
@@ -58,11 +114,23 @@ func walkZIPMember(f *zip.File, ext string, depth int) error {
 	//nolint:errcheck // read-only temp file, already removed
 	defer r.Close()
 	if ext == ".zip" {
-		return walkZIP(r, int64(f.UncompressedSize64), depth+1)
+		return s.scanZIP(name, r, int64(f.UncompressedSize64), depth+1)
 	}
-	if err := printModInfoFromReader(f.Name, r); err != nil {
-		fmt.Printf("%s: %s\n", f.Name, err)
+	return s.scanModule(f.Name, r)
+}
+
+func (s *scanner) scanModule(path string, r io.ReadSeeker) error {
+	m, err := gomod.Load(r, 1)
+	if err != nil {
+		return fmt.Errorf("load failed: %w", err)
 	}
+	s.printf("%-25s %-8s %-20s %2d channels %2d instruments %3d patterns %3d positions",
+		text.Printable(filepath.Base(path)), text.Printable(m.Format()), m.Title(), m.Channels(),
+		len(m.InstrumentNames()), m.PatternCount(), m.OrderCount())
+	for _, fx := range m.EffectsUsed() {
+		s.printf(" %s", fx)
+	}
+	s.printf("\n")
 	return nil
 }
 
@@ -142,55 +210,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Prints information about module files (MOD, S3M) in path, including inside ZIP files.")
 		os.Exit(2)
 	}
-	if err := filepath.Walk(os.Args[1], func(path string, info fs.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		switch ext {
-		case ".zip":
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			err = walkZIP(f, info.Size(), 1)
-			// Read-only, so a close error can't affect the scan.
-			_ = f.Close()
-			if err != nil {
-				return fmt.Errorf("%s: %w", path, err)
-			}
-		case ".mod", ".s3m":
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			if err := printModInfoFromReader(path, f); err != nil {
-				fmt.Printf("%s: %s\n", path, err)
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
+	s := &scanner{out: os.Stdout}
+	if err := s.scan(os.Args[1]); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func printModInfoFromReader(path string, r io.ReadSeeker) error {
-	m, err := gomod.Load(r, 1)
-	if err != nil {
-		return fmt.Errorf("load failed: %w", err)
+	if s.failed > 0 {
+		log.Fatalf("files that couldn't be read: %d", s.failed)
 	}
-	printModInfo(path, m)
-	return nil
-}
-
-func printModInfo(path string, m gomod.Module) {
-	fmt.Printf("%-25s %-8s %-20s %2d channels %2d instruments %3d patterns %3d positions",
-		filepath.Base(path), m.Format(), m.Title(), m.Channels(), len(m.InstrumentNames()), m.PatternCount(), m.OrderCount())
-	for _, fx := range m.EffectsUsed() {
-		fmt.Printf(" %s", fx)
-	}
-	fmt.Println()
 }

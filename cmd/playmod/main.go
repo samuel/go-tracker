@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,15 +19,24 @@ import (
 
 var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
+	flagLoop          = flag.Bool("loop", false, "Repeat the song until interrupted. Can't be used with -o")
 	flagModel         = flag.String("model", "none", "Amiga output filters for MOD: none, a500, or a1200")
 	flagNormalize     = flag.Bool("normalize", false, "Scale the output so that its peak is at full scale, without clipping. Needs -o")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
 	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset")
+	flagRate          = flag.Int("rate", outputSampleRate, "Sample rate of the wav file, from 8000 to 192000. Needs -o")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagTiming        = flag.String("timing", "auto", "MOD timing: auto, cia (ProTracker), or vblank (NoiseTracker: F20 and above set the speed, not the tempo)")
 	flagVerbose       = flag.Bool("v", false, "Verbose output")
 )
+
+const (
+	minRate = 8000
+	maxRate = 192000
+)
+
+var errInterrupted = errors.New("interrupted")
 
 // renderFrames is the number of frames rendered per chunk when writing a WAV file.
 const renderFrames = 4096
@@ -64,6 +74,15 @@ func run() error {
 	if *flagNormalize && *flagOutPath == "" {
 		return errors.New("-normalize needs -o")
 	}
+	if *flagLoop && *flagOutPath != "" {
+		return errors.New("-loop can't be used with -o")
+	}
+	if *flagRate != outputSampleRate && *flagOutPath == "" {
+		return errors.New("-rate needs -o")
+	}
+	if *flagRate < minRate || *flagRate > maxRate {
+		return fmt.Errorf("-rate must be from %d to %d, got %d", minRate, maxRate, *flagRate)
+	}
 	if *flagOversample != 1 && *flagOversample != 2 {
 		return fmt.Errorf("-oversample must be 1 or 2, got %d", *flagOversample)
 	}
@@ -94,7 +113,18 @@ func run() error {
 		fmt.Printf("%2d %s\n", i+1, name)
 	}
 
-	opts := &mixer.PlayerOptions{Interpolation: interp, Timing: timing, AmigaModel: model, NoGainLimit: *flagNormalize}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// A second signal ends the process.
+	context.AfterFunc(ctx, stop)
+
+	opts := &mixer.PlayerOptions{
+		Interpolation: interp,
+		Timing:        timing,
+		AmigaModel:    model,
+		NoGainLimit:   *flagNormalize,
+		Loop:          *flagLoop,
+	}
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "pan" {
 			opts.DefaultPan = flagPan
@@ -106,7 +136,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if gain, err = normalizeGain(player); err != nil {
+		if gain, err = normalizeGain(ctx, player); err != nil {
 			return err
 		}
 	}
@@ -121,14 +151,14 @@ func run() error {
 	}
 
 	if *flagOutPath != "" {
-		return writeWAV(player, *flagOutPath, gain)
+		return writeWAV(ctx, player, *flagOutPath, *flagRate, gain)
 	}
-	return play(player)
+	return play(ctx, player)
 }
 
 // newPlayer returns a player at the -start position.
 func newPlayer(song gomod.Module, opts *mixer.PlayerOptions) (gomod.Player, error) {
-	player, err := song.NewPlayer(outputSampleRate, opts)
+	player, err := song.NewPlayer(*flagRate, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -141,9 +171,9 @@ func newPlayer(song gomod.Module, opts *mixer.PlayerOptions) (gomod.Player, erro
 }
 
 // normalizeGain plays the song to the end and returns the gain that brings its peak to full scale.
-func normalizeGain(player gomod.Player) (float32, error) {
+func normalizeGain(ctx context.Context, player gomod.Player) (float32, error) {
 	var peak float32
-	err := render(player, func(samples [][]float32) error {
+	err := render(ctx, player, func(samples [][]float32) error {
 		for _, s := range samples {
 			for _, v := range s {
 				peak = max(peak, v, -v)
@@ -157,28 +187,29 @@ func normalizeGain(player gomod.Player) (float32, error) {
 	return 1 / peak, nil
 }
 
-// writeWAV renders the song to a 16-bit stereo WAV file, with gain applied.
-func writeWAV(player gomod.Player, path string, gain float32) error {
+// writeWAV renders the song to a 16-bit stereo WAV file, with gain applied. If ctx is done before
+// the song ends, the file is valid and has the audio up to that point.
+func writeWAV(ctx context.Context, player gomod.Player, path string, rate int, gain float32) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("failed to create file '%s': %w", path, err)
 	}
-	err = renderWAV(player, f, gain)
+	err = renderWAV(ctx, player, f, rate, gain)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	return err
 }
 
-func renderWAV(player gomod.Player, f *os.File, gain float32) error {
+func renderWAV(ctx context.Context, player gomod.Player, f *os.File, rate int, gain float32) error {
 	w, err := sampleio.NewWriter(f, sampleio.Layout{
 		Format:   pcm.I16LE,
-		Rate:     outputSampleRate,
+		Rate:     float64(rate),
 		Channels: 2})
 	if err != nil {
 		return err
 	}
-	err = render(player, func(samples [][]float32) error {
+	err = render(ctx, player, func(samples [][]float32) error {
 		for _, s := range samples {
 			dsp.VScale(s, s, gain)
 		}
@@ -192,13 +223,17 @@ func renderWAV(player gomod.Player, f *os.File, gain float32) error {
 	return err
 }
 
-// render plays the song to the end and calls fn with each block of samples.
-func render(player gomod.Player, fn func(samples [][]float32) error) error {
+// render plays the song to the end and calls fn with each block of samples. It returns
+// errInterrupted if ctx is done first.
+func render(ctx context.Context, player gomod.Player, fn func(samples [][]float32) error) error {
 	buf := [][]float32{
 		make([]float32, renderFrames),
 		make([]float32, renderFrames),
 	}
 	for {
+		if ctx.Err() != nil {
+			return errInterrupted
+		}
 		n, err := player.Process(buf)
 		if n != 0 {
 			if err := fn([][]float32{buf[0][:n], buf[1][:n]}); err != nil {
@@ -213,28 +248,12 @@ func render(player gomod.Player, fn func(samples [][]float32) error) error {
 	}
 }
 
-// play streams the song to the default audio device until it ends or SIGINT.
-func play(player gomod.Player) error {
+// play streams the song to the default audio device until it ends or ctx is done.
+func play(ctx context.Context, player gomod.Player) error {
 	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
 		return err
 	}
 	defer engine.Stop()
-
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT)
-	select {
-	case err := <-engine.errChan:
-		if !errors.Is(err, mixer.ErrEndOfSong) {
-			return err
-		}
-	case <-sigCh:
-		return nil
-	}
-	// Let the buffered audio finish playing.
-	select {
-	case <-engine.Drained():
-	case <-sigCh:
-	}
-	return nil
+	return engine.Wait(ctx)
 }

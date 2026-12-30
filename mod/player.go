@@ -110,7 +110,7 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 		return nil, err
 	}
 	if outputSampleRate <= 0 {
-		return nil, fmt.Errorf("gomod: invalid output sample rate %d", outputSampleRate)
+		return nil, fmt.Errorf("mod: invalid output sample rate %d", outputSampleRate)
 	}
 	var opts mixer.PlayerOptions
 	if opt != nil {
@@ -203,41 +203,41 @@ func (player *Player) periodToSampleDelta(period int) float64 {
 // validateMod checks that the mod has the structure the player indexes into.
 func validateMod(mod *Mod) error {
 	if mod == nil {
-		return errors.New("gomod: nil mod")
+		return errors.New("mod: nil mod")
 	}
 	if mod.ChannelCount < 1 {
-		return fmt.Errorf("gomod: invalid channel count %d", mod.ChannelCount)
+		return fmt.Errorf("mod: invalid channel count %d", mod.ChannelCount)
 	}
 	if mod.Upsampling < 1 {
-		return fmt.Errorf("gomod: invalid upsampling %d", mod.Upsampling)
+		return fmt.Errorf("mod: invalid upsampling %d", mod.Upsampling)
 	}
 	if len(mod.PatternTable) == 0 {
-		return errors.New("gomod: empty pattern table")
+		return errors.New("mod: empty pattern table")
 	}
 	for i, p := range mod.PatternTable {
 		if p < 0 || p >= len(mod.Patterns) {
-			return fmt.Errorf("gomod: pattern table entry %d references missing pattern %d", i, p)
+			return fmt.Errorf("mod: pattern table entry %d references missing pattern %d", i, p)
 		}
 	}
 	for i, pat := range mod.Patterns {
 		if len(pat) != rowsPerPattern {
-			return fmt.Errorf("gomod: pattern %d has %d rows, expected %d", i, len(pat), rowsPerPattern)
+			return fmt.Errorf("mod: pattern %d has %d rows, expected %d", i, len(pat), rowsPerPattern)
 		}
 		for r, notes := range pat {
 			if len(notes) != mod.ChannelCount {
-				return fmt.Errorf("gomod: pattern %d row %d has %d notes, expected %d", i, r, len(notes), mod.ChannelCount)
+				return fmt.Errorf("mod: pattern %d row %d has %d notes, expected %d", i, r, len(notes), mod.ChannelCount)
 			}
 		}
 	}
 	for i, inst := range mod.Instruments {
 		if inst == nil {
-			return fmt.Errorf("gomod: instrument %d is nil", i+1)
+			return fmt.Errorf("mod: instrument %d is nil", i+1)
 		}
 		if inst.Length < 0 || inst.Length > len(inst.Sample) {
-			return fmt.Errorf("gomod: instrument %d length %d exceeds sample data %d", i+1, inst.Length, len(inst.Sample))
+			return fmt.Errorf("mod: instrument %d length %d exceeds sample data %d", i+1, inst.Length, len(inst.Sample))
 		}
 		if inst.RepeatStart < 0 || inst.RepeatLength < 0 || inst.RepeatStart+inst.RepeatLength > len(inst.Sample) {
-			return fmt.Errorf("gomod: instrument %d loop exceeds sample data", i+1)
+			return fmt.Errorf("mod: instrument %d loop exceeds sample data", i+1)
 		}
 	}
 	return nil
@@ -248,10 +248,10 @@ func validateMod(mod *Mod) error {
 // row don't sound. A row that the song doesn't play starts with the initial state.
 func (player *Player) Seek(position, row int) error {
 	if position < 0 || position >= len(player.mod.PatternTable) {
-		return fmt.Errorf("gomod: seek position %d out of range [0,%d)", position, len(player.mod.PatternTable))
+		return fmt.Errorf("mod: seek position %d out of range [0,%d)", position, len(player.mod.PatternTable))
 	}
 	if row < 0 || row >= rowsPerPattern {
-		return fmt.Errorf("gomod: seek row %d out of range [0,%d)", row, rowsPerPattern)
+		return fmt.Errorf("mod: seek row %d out of range [0,%d)", row, rowsPerPattern)
 	}
 	player.reset()
 	player.seeking = true
@@ -337,7 +337,7 @@ func (player *Player) SetLogger(fn mixer.LoggerFunc) {
 // SetSpeed sets the number of ticks per row.
 func (player *Player) SetSpeed(tpr int) error {
 	if tpr < 1 {
-		return fmt.Errorf("gomod: invalid speed %d", tpr)
+		return fmt.Errorf("mod: invalid speed %d", tpr)
 	}
 	player.speed = tpr
 	return nil
@@ -346,7 +346,7 @@ func (player *Player) SetSpeed(tpr int) error {
 // SetBPM sets the tempo, which determines the tick duration.
 func (player *Player) SetBPM(bpm int) error {
 	if bpm < 1 {
-		return fmt.Errorf("gomod: invalid BPM %d", bpm)
+		return fmt.Errorf("mod: invalid BPM %d", bpm)
 	}
 	player.setTempo(float64(bpm))
 	return nil

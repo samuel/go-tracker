@@ -32,12 +32,15 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-start` | 0 | Song position to start at, with the tempo and volumes that the song has there |
 | `-timing` | `auto` | How MOD files use Fxx: `cia` (ProTracker: F20 and above set the tempo, F00 ends the song), `vblank` (NoiseTracker: F20 and above set the speed, F00 is ignored), or `auto` to detect it |
 | `-model` | `none` | Amiga output filters for MOD files: `none`, `a500` (4.4 kHz low-pass), or `a1200`. E00 in a song turns on the Amiga's "LED" low-pass filter with any of them |
-| `-o` | | Write a WAV file instead of playing |
+| `-loop` | | Repeat the song until interrupted. Can't be used with `-o` |
+| `-o` | | Write a WAV file instead of playing. If interrupted, the file keeps the audio up to that point |
+| `-rate` | 44100 | With `-o`, the sample rate of the WAV file, from 8000 to 192000 |
 | `-normalize` | | With `-o`, scale the output so that its peak is at full scale, instead of clipping loud parts |
 | `-v` | | Log rows as they play |
 
 `mod-info` prints the format, title, channel, instrument, pattern, and position counts, and the
-effects used, for every MOD and S3M file under a path, including inside ZIP files:
+effects used, for every MOD and S3M file under a path, including inside ZIP files. It continues after
+files that it can't read, and then exits with status 1:
 
 ```bash
 go run ./cmd/mod-info ~/music
@@ -68,6 +71,8 @@ for {
 	// use buf[0][:n] and buf[1][:n]
 	if errors.Is(err, mixer.ErrEndOfSong) {
 		break
+	} else if err != nil {
+		return err
 	}
 }
 ```

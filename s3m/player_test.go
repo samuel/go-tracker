@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -709,6 +710,8 @@ func TestMusicFilesPlay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("slow")
 	}
+	// The length doesn't depend on the output rate, and a low rate is faster.
+	const rate = 8000
 	for _, tt := range []struct {
 		path    string
 		seconds float64 // from xmp
@@ -717,28 +720,34 @@ func TestMusicFilesPlay(t *testing.T) {
 		{"../music/2ND_PM.S3M", 405},
 		{"../music/2nd_reality.s3m", 470},
 	} {
-		b, err := os.ReadFile(tt.path)
-		if errors.Is(err, os.ErrNotExist) {
-			t.Skipf("%s not found", tt.path)
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		m := decodeBytes(t, b, 1)
-		p := newTestPlayer(t, m, nil)
-		buf := [][]float32{make([]float32, 8192), make([]float32, 8192)}
-		total := 0
-		for {
-			n, err := p.Process(buf)
-			total += n
-			if errors.Is(err, mixer.ErrEndOfSong) {
-				break
+		t.Run(filepath.Base(tt.path), func(t *testing.T) {
+			t.Parallel()
+			b, err := os.ReadFile(tt.path)
+			if errors.Is(err, os.ErrNotExist) {
+				t.Skipf("%s not found", tt.path)
 			} else if err != nil {
 				t.Fatal(err)
 			}
-		}
-		if got := float64(total) / testRate; math.Abs(got-tt.seconds) > 1 {
-			t.Errorf("%s: %.1f seconds, want %.0f", tt.path, got, tt.seconds)
-		}
+			m := decodeBytes(t, b, 1)
+			p, err := NewPlayer(m, rate, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			buf := [][]float32{make([]float32, 8192), make([]float32, 8192)}
+			total := 0
+			for {
+				n, err := p.Process(buf)
+				total += n
+				if errors.Is(err, mixer.ErrEndOfSong) {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := float64(total) / rate; math.Abs(got-tt.seconds) > 1 {
+				t.Errorf("%s: %.1f seconds, want %.0f", tt.path, got, tt.seconds)
+			}
+		})
 	}
 }
 

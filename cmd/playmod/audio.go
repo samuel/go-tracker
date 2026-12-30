@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 	"math"
 	"sync/atomic"
 	"time"
 
 	"github.com/ebitengine/oto/v3"
+	"github.com/samuel/gomod/mixer"
 )
 
 const (
@@ -27,15 +31,23 @@ type source interface {
 	Process(samplesOut [][]float32) (int, error)
 }
 
+// output plays the audio that it reads from the engine. It is implemented by oto.Player.
+type output interface {
+	Play()
+	Pause()
+	IsPlaying() bool
+	Err() error
+}
+
 // Engine streams audio from a source to the default output device.
 // It decouples rendering from the oto read path so that GC pauses and
 // OS scheduling jitter cannot cause audible dropouts.
 type Engine struct {
 	stopRender chan struct{}
 	source     source
-	errChan    chan error
-	otoCtx     *oto.Context
-	player     *oto.Player
+	player     output
+	// device reports errors of the audio device.
+	device interface{ Err() error }
 
 	// SPSC ring buffer: the render goroutine writes, the oto reader reads.
 	// Indexed by (pos & ringMask) to avoid modulo.
@@ -44,6 +56,7 @@ type Engine struct {
 	readPos  atomic.Int64 // total frames consumed from the ring buffer
 	// sourceDone is set when the source returns an error, after its last frames are committed.
 	sourceDone atomic.Bool
+	sourceErr  error // set before sourceDone
 
 	// stagingBuf is pre-allocated once and reused by the render goroutine so
 	// that the hot render path makes zero heap allocations.
@@ -54,7 +67,6 @@ func NewEngine(src source) *Engine {
 	e := &Engine{
 		stopRender: make(chan struct{}),
 		source:     src,
-		errChan:    make(chan error, 1),
 	}
 	for i := range e.ringBuf {
 		e.ringBuf[i] = make([]float32, ringFrames)
@@ -143,11 +155,8 @@ func (e *Engine) runRender() {
 			e.writePos.Add(int64(n))
 		}
 		if err != nil {
+			e.sourceErr = err
 			e.sourceDone.Store(true)
-			select {
-			case e.errChan <- err:
-			default:
-			}
 			return
 		}
 	}
@@ -164,25 +173,46 @@ func (e *Engine) Start() error {
 		return err
 	}
 	<-ready
-	e.otoCtx = ctx
-	e.player = ctx.NewPlayer(e)
-	go e.runRender()
-	e.player.Play()
+	e.device = ctx
+	e.start(ctx.NewPlayer(e))
 	return nil
 }
 
-// Drained returns a channel that is closed once the source has ended and all of its
-// audio has been played.
-func (e *Engine) Drained() <-chan struct{} {
-	ch := make(chan struct{})
-	player := e.player
-	go func() {
-		defer close(ch)
-		for player.IsPlaying() {
-			time.Sleep(10 * time.Millisecond)
+func (e *Engine) start(out output) {
+	e.player = out
+	go e.runRender()
+	e.player.Play()
+}
+
+// Wait returns once the source has ended and all of its audio has been played, or when ctx is
+// done. It returns errors from the source, other than ErrEndOfSong, and from the audio device.
+func (e *Engine) Wait(ctx context.Context) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		// The device stops asking for audio after an error, so the source might never end.
+		if e.device != nil {
+			if err := e.device.Err(); err != nil {
+				return fmt.Errorf("audio device failed: %w", err)
+			}
 		}
-	}()
-	return ch
+		if err := e.player.Err(); err != nil {
+			return err
+		}
+		if e.sourceDone.Load() {
+			if !errors.Is(e.sourceErr, mixer.ErrEndOfSong) {
+				return e.sourceErr
+			}
+			if !e.player.IsPlaying() {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
 }
 
 func (e *Engine) Stop() {

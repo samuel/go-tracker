@@ -45,6 +45,7 @@ func renderOpenMPTCase(t *testing.T, m *Module, opts *mixer.PlayerOptions) (left
 // TestOpenMPTCasesRender checks that every test case decodes and renders to the end with
 // finite output.
 func TestOpenMPTCasesRender(t *testing.T) {
+	t.Parallel()
 	files, err := filepath.Glob(filepath.Join(openMPTDir, "*.s3m"))
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +56,7 @@ func TestOpenMPTCasesRender(t *testing.T) {
 	for _, path := range files {
 		name := filepath.Base(path)
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			left, right := renderOpenMPTCase(t, loadOpenMPTCase(t, name), nil)
 			if !rendertest.Finite(left) || !rendertest.Finite(right) {
 				t.Fatal("non-finite output")
@@ -67,6 +69,7 @@ func TestOpenMPTCasesRender(t *testing.T) {
 // stay silent when played correctly. Each also renders with a change that makes it audible,
 // so the silence comes from correct playback rather than nothing playing.
 func TestOpenMPTSilent(t *testing.T) {
+	t.Parallel()
 	muteChannel1 := func(m *Module) {
 		for _, pat := range m.Patterns {
 			for _, row := range pat {
@@ -98,6 +101,7 @@ func TestOpenMPTSilent(t *testing.T) {
 		{"VibratoTypeChange.s3m", muteChannel1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			left, right := renderOpenMPTCase(t, loadOpenMPTCase(t, tt.name), nil)
 			if pk := max(rendertest.Peak(left), rendertest.Peak(right)); pk > 0.01 {
 				t.Errorf("peak %.4f, want silence", pk)
@@ -115,12 +119,14 @@ func TestOpenMPTSilent(t *testing.T) {
 // TestOpenMPTLeftEqualsRight checks the cases where the left channel plays the effect and the
 // right channel the expected result.
 func TestOpenMPTLeftEqualsRight(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"OxxMemoryWithRetrig.s3m", // Oxx memory with and without instruments, and Qxy
 		"PeriodLimit.s3m",         // periods clamp to 64, and period 0 stops the channel
 		"RetrigAfterNoteCut.s3m",  // Qxy doesn't retrigger a cut note
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			left, right := renderOpenMPTCase(t, loadOpenMPTCase(t, name), nil)
 			ref := rendertest.RMS(right)
 			if ref < 0.01 {
@@ -137,6 +143,7 @@ func TestOpenMPTLeftEqualsRight(t *testing.T) {
 // on the right channel. The renders differ in resampling, so the test compares the strongest
 // frequency and when sound plays.
 func TestOpenMPTReferenceRenders(t *testing.T) {
+	t.Parallel()
 	const tick125 = openMPTSampleRate * 60 / (24 * 125)
 	for _, tt := range []struct {
 		name string
@@ -156,6 +163,7 @@ func TestOpenMPTReferenceRenders(t *testing.T) {
 		{"PatternDelays.s3m", nil, 54 * tick125, false, 0.95},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			left, right := renderOpenMPTCase(t, loadOpenMPTCase(t, tt.name), tt.opts)
 			if tt.samples > 0 {
 				left, right = left[:min(len(left), tt.samples)], right[:min(len(right), tt.samples)]
@@ -181,6 +189,7 @@ func TestOpenMPTReferenceRenders(t *testing.T) {
 // comes from memory, so H80 (pattern 1, row 9) is a vibrato of depth 0 unlike H88, and the
 // pitch differs until the next note.
 func TestOpenMPTParamMemory(t *testing.T) {
+	t.Parallel()
 	p, err := NewPlayer(loadOpenMPTCase(t, "ParamMemory.s3m"), openMPTSampleRate, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +214,7 @@ func TestOpenMPTParamMemory(t *testing.T) {
 // so the J00 that follows plays a J37 arpeggio. The channel is AdLib, so the test checks the
 // state rather than the output.
 func TestOpenMPTNOP(t *testing.T) {
+	t.Parallel()
 	m := loadOpenMPTCase(t, "NOP.s3m")
 	p, err := NewPlayer(m, openMPTSampleRate, nil)
 	if err != nil {
@@ -219,6 +229,7 @@ func TestOpenMPTNOP(t *testing.T) {
 // TestOpenMPTFreqLimits: sliding the period up to 0 stops the note, but sliding it down stops
 // at the maximum period and keeps playing.
 func TestOpenMPTFreqLimits(t *testing.T) {
+	t.Parallel()
 	m := loadOpenMPTCase(t, "FreqLimits.s3m")
 	p, err := NewPlayer(m, openMPTSampleRate, nil)
 	if err != nil {
@@ -238,6 +249,7 @@ func TestOpenMPTFreqLimits(t *testing.T) {
 // TestOpenMPTLoopReset: each new pattern resets the pattern loop start, so each time pattern
 // 1 plays its SB3 loops from row 0 and seven notes play.
 func TestOpenMPTLoopReset(t *testing.T) {
+	t.Parallel()
 	m := loadOpenMPTCase(t, "LoopReset.s3m")
 	notes := map[int]int{}
 	for _, row := range playSong(t, m, nil, 100000).rows {

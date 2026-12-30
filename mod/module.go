@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/samuel/gomod/internal/text"
 	"github.com/samuel/gomod/mixer"
 )
 
@@ -16,14 +17,14 @@ func (m *Mod) Format() string {
 	return "MOD " + m.Type
 }
 
-func (m *Mod) Title() string { return m.Name }
+func (m *Mod) Title() string { return text.Latin1(m.Name) }
 
 func (m *Mod) Channels() int { return m.ChannelCount }
 
 func (m *Mod) InstrumentNames() []string {
 	names := make([]string, len(m.Instruments))
 	for i, inst := range m.Instruments {
-		names[i] = inst.Name
+		names[i] = text.Latin1(inst.Name)
 	}
 	return names
 }

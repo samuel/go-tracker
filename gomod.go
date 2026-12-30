@@ -19,9 +19,10 @@ var ErrUnsupportedFormat = errors.New("gomod: unsupported format")
 type Module interface {
 	// Format names the format and its variant, such as "MOD M.K.".
 	Format() string
+	// Title and InstrumentNames return printable text, without control characters.
 	Title() string
-	Channels() int
 	InstrumentNames() []string
+	Channels() int
 	PatternCount() int
 	OrderCount() int
 	// EffectsUsed returns the effects in the patterns in the format's own notation.
