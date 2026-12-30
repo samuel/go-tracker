@@ -141,3 +141,30 @@ func TestSoftClip(t *testing.T) {
 		t.Errorf("softClip(+Inf) = %v, want 1", got)
 	}
 }
+
+func TestContinue(t *testing.T) {
+	first, second := Sample{Left: make([]float32, 100)}, Sample{Left: make([]float32, 50)}
+	for i := range first.Left {
+		first.Left[i] = float32(i) / 256
+	}
+	for i := range second.Left {
+		second.Left[i] = -float32(i) / 256
+	}
+	left, _ := render(t, 0, 2*960, func(v *Voice, tick int) {
+		if tick == 0 {
+			v.Trigger(first, 0, 100)
+			v.SetLoop(first, 0, 100)
+			v.SetDelta(1)
+			v.SetVolume(1)
+			v.SetGains(1, 1)
+			return
+		}
+		v.Continue(second, 20, 50)
+		v.SetLoop(second, 40, 50)
+	})
+	for i, want := range map[int]float32{959: 59, 960: -20, 989: -49, 990: -40, 1000: -40} {
+		if got := left[i] * 256; got != want {
+			t.Errorf("sample %d is %v, want %v", i, got, want)
+		}
+	}
+}

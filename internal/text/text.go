@@ -2,6 +2,7 @@
 package text
 
 import (
+	"bytes"
 	"strings"
 	"unicode"
 )
@@ -48,4 +49,12 @@ func Printable(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// CString returns the text in b up to the first zero byte, without converting it.
+func CString(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
 }

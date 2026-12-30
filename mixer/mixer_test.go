@@ -118,3 +118,45 @@ func TestVoicePool(t *testing.T) {
 		}
 	}
 }
+
+// TestSkipTick checks that skipping ticks moves voices and the clock as playing them does.
+func TestSkipTick(t *testing.T) {
+	const tempo = 131 // a tick isn't a whole number of samples
+	setUp := func() (*Mixer, *tickFunc) {
+		m, err := NewMixer(rampRate, 2, tempo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m, &tickFunc{fn: func(tick int) {
+			if tick == 0 {
+				playConstant(m.Voice(0), 1)
+				m.Voice(0).SetDelta(0.75)
+				playConstant(m.Voice(1), 1)
+				m.Voice(1).SetLoop(Sample{}, 0, 0)
+				m.Voice(1).SetDelta(0.01)
+			}
+		}}
+	}
+	skipped, seq := setUp()
+	for range 12 {
+		if err := skipped.SkipTick(seq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	played, playedSeq := setUp()
+	buf := make([]float32, 1)
+	for playedSeq.n < 12 || played.samplesToNextTick > 0 {
+		if _, err := played.Process([][]float32{buf, make([]float32, 1)}, playedSeq); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seq.n != 12 || skipped.tickFraction != played.tickFraction {
+		t.Errorf("%d ticks and fraction %v, want 12 and %v", seq.n, skipped.tickFraction, played.tickFraction)
+	}
+	for i := range 2 {
+		got, want := skipped.Voice(i), played.Voice(i)
+		if got.Playing() != want.Playing() || got.Playing() && math.Abs(got.Pos()-want.Pos()) > 1e-6 {
+			t.Errorf("voice %d: playing %v at %v, want %v at %v", i, got.Playing(), got.Pos(), want.Playing(), want.Pos())
+		}
+	}
+}

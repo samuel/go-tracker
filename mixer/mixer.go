@@ -31,7 +31,7 @@ type PlayerOptions struct {
 	AmigaModel AmigaModel
 	// VolumeRamp is how long volume and panning changes take, up to MaxVolumeRamp. Notes also fade
 	// in, and fade out when cut off, which prevents clicks but softens sharp attacks. Nil uses the
-	// format's default: 5 ms for XM, and 0 (off) for MOD and S3M.
+	// format's default: 5 ms for XM and IT, and 0 (off) for MOD and S3M.
 	VolumeRamp *time.Duration
 }
 
@@ -205,15 +205,7 @@ func (m *Mixer) Process(out [][]float32, seq Sequencer) (int, error) {
 	}
 	for start := 0; start < len(out[0]); {
 		if m.samplesToNextTick <= 0 {
-			samplesPerTick := m.samplesPerTick
-			err := seq.Tick()
-			if m.immediateTempo {
-				samplesPerTick = m.samplesPerTick
-			}
-			whole, fraction := math.Modf(samplesPerTick + m.tickFraction)
-			m.samplesToNextTick = max(1, int(whole))
-			m.tickFraction = fraction
-			if err != nil {
+			if err := m.tick(seq); err != nil {
 				return start, err
 			}
 			m.startTick()
@@ -224,6 +216,32 @@ func (m *Mixer) Process(out [][]float32, seq Sequencer) (int, error) {
 		start += n
 	}
 	return len(out[0]), nil
+}
+
+// tick calls seq.Tick and sets the length of the tick.
+func (m *Mixer) tick(seq Sequencer) error {
+	samplesPerTick := m.samplesPerTick
+	err := seq.Tick()
+	if m.immediateTempo {
+		samplesPerTick = m.samplesPerTick
+	}
+	whole, fraction := math.Modf(samplesPerTick + m.tickFraction)
+	m.samplesToNextTick = max(1, int(whole))
+	m.tickFraction = fraction
+	return err
+}
+
+// SkipTick runs a tick and moves the voices to its end without output. Formats use it to seek when their
+// sequencing depends on which voices are playing.
+func (m *Mixer) SkipTick(seq Sequencer) error {
+	if err := m.tick(seq); err != nil {
+		return err
+	}
+	for _, v := range m.voices {
+		v.skip(m.samplesToNextTick)
+	}
+	m.samplesToNextTick = 0
+	return nil
 }
 
 // startTick finds the voices to mix until the next tick. Only a tick starts voices.

@@ -35,8 +35,9 @@ type Voice struct {
 	// tickRamp makes volume changes take the whole tick.
 	tickRamp bool
 	// fade plays the end of the sound that a trigger or stop cut off. It is nil without ramping.
-	fade *Voice
-	sinc *sincCache
+	fade   *Voice
+	sinc   *sincCache
+	filter filterState
 }
 
 // volumeRamp moves the volume of each side to its target over a number of output samples.
@@ -106,10 +107,12 @@ func (v *Voice) cut() {
 }
 
 // Trigger starts playing sample from start until end, followed by the loop. Arguments are
-// clamped so that start is at least 0 and end is at least start. Call it before setting the loop
-// and delta of the new sound, because the old ones apply to the sound that fades out.
+// clamped so that start is at least 0 and end is at least start. Call it before setting the loop,
+// delta, and filter of the new sound, because the old ones apply to the sound that fades out. The new
+// sound has no filter.
 func (v *Voice) Trigger(sample Sample, start, end int) {
 	v.cut()
+	v.filter = filterState{}
 	start = max(start, 0)
 	end = max(end, start)
 	v.sample = sample
@@ -117,6 +120,16 @@ func (v *Voice) Trigger(sample Sample, start, end int) {
 	v.end = float64(end)
 	v.looping = false
 	v.playing = end > start
+}
+
+// Continue changes what the voice plays without a break: the sound goes on from pos in sample, up to end
+// and then the loop. The volume, delta, and filter stay the same. Set the new loop after it.
+func (v *Voice) Continue(sample Sample, pos float64, end int) {
+	v.sample = sample
+	v.pos = max(pos, 0)
+	v.end = float64(end)
+	v.looping = false
+	v.playing = v.pos < v.end
 }
 
 // SetLoop sets the loop that plays when the current range ends. An empty sample or
@@ -217,6 +230,10 @@ func (v *Voice) startTick(samples int) {
 // stored) to 0 (mono).
 func (v *Voice) mix(left, right []float32, mode Interpolation, width float32) {
 	ramping := v.ramp.length > 0
+	if v.filter.active {
+		v.mixFiltered(left, right, mode, width)
+		return
+	}
 	for s := range left {
 		if !v.playing {
 			return
@@ -233,6 +250,27 @@ func (v *Voice) mix(left, right []float32, mode Interpolation, width float32) {
 			// The conversions prevent fused multiply-adds, which round differently.
 			left[s] += float32(l * v.volume * v.leftGain)
 			right[s] += float32(r * v.volume * v.rightGain)
+		}
+		v.advance()
+	}
+}
+
+// mixFiltered is mix for a voice with a filter, which also runs while the voice is silent.
+func (v *Voice) mixFiltered(left, right []float32, mode Interpolation, width float32) {
+	ramping := v.ramp.length > 0
+	for s := range left {
+		if !v.playing {
+			return
+		}
+		l, r := v.interpolateStereo(mode, width)
+		l, r = v.filter.apply(l, r)
+		if ramping {
+			v.ramp.advance()
+			left[s] += l * v.ramp.left
+			right[s] += r * v.ramp.right
+		} else {
+			left[s] += l * v.volume * v.leftGain
+			right[s] += r * v.volume * v.rightGain
 		}
 		v.advance()
 	}
@@ -268,6 +306,15 @@ func (v *Voice) advance() {
 	v.pos = float64(v.loopStart) + over
 	v.end = float64(v.loopEnd)
 	v.looping = true
+}
+
+// skip moves the playback position by a number of output samples.
+func (v *Voice) skip(samples int) {
+	if !v.playing || samples <= 0 {
+		return
+	}
+	v.pos += v.delta * float64(samples-1)
+	v.advance()
 }
 
 // at returns point i of the current range of data, continuing into the loop. Data and loop are the

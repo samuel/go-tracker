@@ -172,15 +172,22 @@ func TestOversampleLoop(t *testing.T) {
 
 func TestUnrollPingPong(t *testing.T) {
 	sample := []float32{1, 2, 3, 4, 5, 6}
-	got, end := UnrollPingPong(sample, 2, 5)
+	got, end := UnrollPingPong(sample, 2, 5, true)
 	if want := []float32{1, 2, 3, 4, 5, 5, 4, 3}; !slices.Equal(got, want) || end != len(want) {
 		t.Errorf("got %v, end %d; want %v, end %d", got, end, want, len(want))
 	}
 	if !slices.Equal(sample, []float32{1, 2, 3, 4, 5, 6}) {
 		t.Errorf("the input changed to %v", sample)
 	}
-	if got, end := UnrollPingPong(sample, 0, 1); !slices.Equal(got, []float32{1, 1}) || end != 2 {
+	if got, end := UnrollPingPong(sample, 0, 1, true); !slices.Equal(got, []float32{1, 1}) || end != 2 {
 		t.Errorf("one point: got %v, end %d", got, end)
+	}
+	got, end = UnrollPingPong(sample, 2, 5, false)
+	if want := []float32{1, 2, 3, 4, 5, 5, 4}; !slices.Equal(got, want) || end != len(want) {
+		t.Errorf("first point once: got %v, end %d; want %v, end %d", got, end, want, len(want))
+	}
+	if got, end := UnrollPingPong(sample, 0, 1, false); !slices.Equal(got, []float32{1}) || end != 1 {
+		t.Errorf("one point once: got %v, end %d", got, end)
 	}
 }
 
@@ -192,7 +199,7 @@ func TestPingPongOversample(t *testing.T) {
 	for i := range half {
 		half[i] = float32(0.5 * math.Cos(math.Pi*(float64(i)+0.5)/n))
 	}
-	sample, end := UnrollPingPong(half, 0, n)
+	sample, end := UnrollPingPong(half, 0, n, true)
 	_, loop := OversampleLoop(sample, 2, end, 0, end)
 	var noise float64
 	for i, v := range loop {

@@ -73,23 +73,15 @@ func TestLoadS3M(t *testing.T) {
 	}
 }
 
-func TestLoadUnsupported(t *testing.T) {
-	for _, tt := range []struct {
-		signature string
-		want      error
-	}{
-		{"IMPM", ErrUnsupportedFormat},
-		{"Extended Module: ", xm.ErrUnsupportedVersion},
-	} {
-		b := make([]byte, 4096)
-		copy(b, tt.signature)
-		m, err := Load(bytes.NewReader(b), 1)
-		if !errors.Is(err, tt.want) {
-			t.Errorf("%q: error %v, want %v", tt.signature, err, tt.want)
-		}
-		if m != nil {
-			t.Errorf("%q: module %v returned with the error", tt.signature, m)
-		}
+func TestLoadUnsupportedVersion(t *testing.T) {
+	b := make([]byte, 4096)
+	copy(b, "Extended Module: ")
+	m, err := Load(bytes.NewReader(b), 1)
+	if !errors.Is(err, xm.ErrUnsupportedVersion) {
+		t.Errorf("error %v, want %v", err, xm.ErrUnsupportedVersion)
+	}
+	if m != nil {
+		t.Errorf("module %v returned with the error", m)
 	}
 }
 
@@ -103,6 +95,23 @@ func TestLoadXM(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.Format() != "XM" || m.Channels() < 2 {
+		t.Errorf("format %q, %d channels", m.Format(), m.Channels())
+	}
+	if _, err := m.NewPlayer(44100, nil); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestLoadIT(t *testing.T) {
+	b, err := os.ReadFile("testdata/it/EnvLoops.it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(bytes.NewReader(b), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Format() != "IT" || m.Channels() < 2 {
 		t.Errorf("format %q, %d channels", m.Format(), m.Channels())
 	}
 	if _, err := m.NewPlayer(44100, nil); err != nil {

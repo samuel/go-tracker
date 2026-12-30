@@ -89,13 +89,18 @@ func OversampleLoop(sample []float32, ratio, end, loopStart, loopEnd int) (first
 
 // UnrollPingPong turns a loop that plays forward and then backward into a forward loop. It returns the
 // points up to loopEnd followed by the points of the loop in reverse, and the end of the new loop,
-// which begins at loopStart. The first and last point of the loop play twice in a row, as in FastTracker 2
-// and Impulse Tracker. Positions up to loopEnd stay the same.
-func UnrollPingPong(sample []float32, loopStart, loopEnd int) (unrolled []float32, end int) {
-	end = loopEnd + loopEnd - loopStart
+// which begins at loopStart. The last point of the loop plays twice in a row. The first one also does with
+// repeatFirst, as in FastTracker 2, and once without it, as in Impulse Tracker. Positions up to loopEnd stay
+// the same.
+func UnrollPingPong(sample []float32, loopStart, loopEnd int, repeatFirst bool) (unrolled []float32, end int) {
+	first := loopStart
+	if !repeatFirst {
+		first++
+	}
+	end = loopEnd + loopEnd - first
 	unrolled = make([]float32, 0, end)
 	unrolled = append(unrolled, sample[:loopEnd]...)
-	unrolled = append(unrolled, sample[loopStart:loopEnd]...)
+	unrolled = append(unrolled, sample[first:loopEnd]...)
 	slices.Reverse(unrolled[loopEnd:])
 	return unrolled, end
 }

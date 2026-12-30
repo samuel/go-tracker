@@ -24,7 +24,7 @@ var (
 	flagNormalize     = flag.Bool("normalize", false, "Scale the output so that its peak is at full scale, without clipping. Needs -o")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
-	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset")
+	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for the other formats, which also use it when unset")
 	flagRamp          = flag.Duration("ramp", 0, "Volume ramp to prevent clicks, up to 10ms, such as 5ms. It softens sharp attacks. Uses the format's default when unset")
 	flagRate          = flag.Int("rate", outputSampleRate, "Sample rate of the wav file, from 8000 to 192000. Needs -o")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
@@ -46,7 +46,7 @@ func main() {
 	log.SetFlags(0)
 	flag.Usage = func() {
 		//nolint:errcheck // usage text, nothing to do on failure
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.{mod,s3m,xm}\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.{mod,s3m,xm,it}\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()

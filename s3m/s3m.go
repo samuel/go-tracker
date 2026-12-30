@@ -2,13 +2,11 @@
 package s3m
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"github.com/samuel/gomod/internal/text"
 	"github.com/samuel/gomod/mixer"
@@ -240,7 +238,7 @@ func decode(b []byte, oversample int) (*Module, error) {
 			numOrders, numInstruments, numPatterns)
 	}
 	m := &Module{
-		Name:         cString(b[:28]),
+		Name:         text.CString(b[:28]),
 		Flags:        le.Uint16(b[0x26:]),
 		Version:      le.Uint16(b[0x28:]),
 		GlobalVolume: min(int(b[0x30]), MaxVolume),
@@ -317,8 +315,8 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) *Instru
 	le := binary.LittleEndian
 	inst := &Instrument{
 		Type:     int(h[0]),
-		Filename: cString(h[1:13]),
-		Name:     cString(h[0x30:0x4c]),
+		Filename: text.CString(h[1:13]),
+		Name:     text.CString(h[0x30:0x4c]),
 		Volume:   min(int(h[0x1c]), MaxVolume),
 		C2Spd:    int(le.Uint16(h[0x20:])),
 	}
@@ -488,13 +486,6 @@ func (m *Module) decodePattern(b []byte, offset int) [][]Note {
 		}
 	}
 	return rows
-}
-
-func cString(b []byte) string {
-	if i := bytes.IndexByte(b, 0); i >= 0 {
-		b = b[:i]
-	}
-	return strings.TrimRight(string(b), " ")
 }
 
 // Format returns "S3M".

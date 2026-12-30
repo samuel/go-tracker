@@ -239,8 +239,8 @@ func Decode(rd io.Reader, oversample int) (*Module, error) {
 	h := r.next(max(size, headerFields))
 	orders := int(le.Uint16(h[4:]))
 	m := &Module{
-		Name:          cString(b[17:37]),
-		Tracker:       cString(b[38:58]),
+		Name:          text.CString(b[17:37]),
+		Tracker:       text.CString(b[38:58]),
 		Restart:       int(le.Uint16(h[6:])),
 		ChannelCount:  int(le.Uint16(h[8:])),
 		LinearPeriods: le.Uint16(h[14:])&flagLinear != 0,
@@ -352,7 +352,7 @@ func decodeInstrument(r *reader, oversample int) *Instrument {
 	r.pos = start
 	copy(h, r.avail(size))
 	r.pos = start + max(size, 4)
-	inst := &Instrument{Name: cString(h[4:26])}
+	inst := &Instrument{Name: text.CString(h[4:26])}
 	samples := int(le.Uint16(h[27:]))
 	if samples == 0 || samples > maxSamples {
 		return inst
@@ -398,7 +398,7 @@ func decodeEnvelope(points []byte, count uint8, positions []byte, flags uint8) E
 func decodeSample(r *reader, h []byte, oversample int) *Sample {
 	flags := h[14]
 	s := &Sample{
-		Name:         cString(h[18:40]),
+		Name:         text.CString(h[18:40]),
 		Volume:       min(h[12], 64),
 		Finetune:     int8(h[13]),
 		Pan:          h[15],
@@ -474,10 +474,10 @@ func decodeDelta(data []byte, n int, bits16 bool) []float32 {
 
 // unroll turns a ping-pong loop into a forward loop.
 func (s *Sample) unroll() {
-	left, end := mixer.UnrollPingPong(s.Data.Left, s.LoopStart, s.LoopEnd)
+	left, end := mixer.UnrollPingPong(s.Data.Left, s.LoopStart, s.LoopEnd, true)
 	s.Data.Left = left
 	if s.Data.Right != nil {
-		s.Data.Right, _ = mixer.UnrollPingPong(s.Data.Right, s.LoopStart, s.LoopEnd)
+		s.Data.Right, _ = mixer.UnrollPingPong(s.Data.Right, s.LoopStart, s.LoopEnd, true)
 	}
 	s.PingPong = true
 	s.LoopEnd = end
@@ -503,14 +503,6 @@ func (s *Sample) oversample(ratio int) {
 	s.Length *= ratio
 	s.LoopStart *= ratio
 	s.LoopEnd *= ratio
-}
-
-// cString returns the text up to the first zero byte.
-func cString(b []byte) string {
-	if i := bytes.IndexByte(b, 0); i >= 0 {
-		b = b[:i]
-	}
-	return string(b)
 }
 
 // Format returns the format name.
