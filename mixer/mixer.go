@@ -26,6 +26,28 @@ type PlayerOptions struct {
 	Loop bool
 	// Timing is how MOD files interpret the Fxx command. Other formats ignore it.
 	Timing Timing
+	// AmigaModel selects the Amiga output filters to apply to MOD files. Other formats ignore it.
+	AmigaModel AmigaModel
+}
+
+// AmigaModel is a set of Amiga output filters. With any model, MOD files can turn on the Amiga's
+// "LED" low-pass filter with the E00 command.
+type AmigaModel int
+
+const (
+	// AmigaNone has no filters other than the LED filter.
+	AmigaNone AmigaModel = iota
+	// AmigaA500 has a low-pass filter at 4.4 kHz and a high-pass filter at 5 Hz.
+	AmigaA500
+	// AmigaA1200 has a high-pass filter at 5 Hz.
+	AmigaA1200
+)
+
+// AmigaModelFromName maps names for user interfaces to models.
+var AmigaModelFromName = map[string]AmigaModel{
+	"none":  AmigaNone,
+	"a500":  AmigaA500,
+	"a1200": AmigaA1200,
 }
 
 // Timing is how MOD files interpret the Fxx command, which depends on the tracker.

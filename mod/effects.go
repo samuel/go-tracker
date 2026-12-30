@@ -61,10 +61,16 @@ func (ch *channel) loadInstrument(inst *Instrument) {
 	ch.finetune = inst.Finetune
 	ch.volume = inst.Volume
 	ch.start = 0
-	ch.end = inst.Length
+	ch.end = inst.firstEnd()
+}
+
+// firstEnd returns where the first pass through the sample ends. It plays the whole sample if the
+// loop begins at the start.
+func (inst *Instrument) firstEnd() int {
 	if inst.looped() && inst.RepeatStart > 0 {
-		ch.end = inst.RepeatStart + inst.RepeatLength
+		return inst.RepeatStart + inst.RepeatLength
 	}
+	return inst.Length
 }
 
 // looped reports whether the instrument has a loop. ProTracker uses a one-word loop for
@@ -107,7 +113,11 @@ func (ch *channel) updateLoop() {
 	}
 	if ch.instrument.looped() {
 		inst := ch.instrument
-		ch.voice.SetLoop(inst.Sample, inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
+		sample := inst.LoopSample
+		if sample == nil {
+			sample = inst.Sample
+		}
+		ch.voice.SetLoop(sample, inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
 	} else {
 		ch.voice.SetLoop(nil, 0, 0)
 	}
@@ -204,9 +214,9 @@ func (ch *channel) extendedEffects() {
 	player := ch.player
 	x := ch.cmd & 0xf
 	switch ch.cmd >> 4 & 0xf {
-	case 0x0: // Amiga filter on (0) or off (1)
+	case 0x0: // LED filter on (0) or off (1)
 		if player.tick == 0 {
-			player.amigaFilter.enabled = x&1 == 0
+			player.amigaFilter.setLED(x&1 == 0)
 		}
 	case 0x1: // Fine slide up
 		if player.tick == 0 {

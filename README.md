@@ -31,7 +31,9 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-pan` | 128 | Stereo separation, from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset |
 | `-start` | 0 | Song position to start at, with the tempo and volumes that the song has there |
 | `-timing` | `auto` | How MOD files use Fxx: `cia` (ProTracker: F20 and above set the tempo, F00 ends the song), `vblank` (NoiseTracker: F20 and above set the speed, F00 is ignored), or `auto` to detect it |
+| `-model` | `none` | Amiga output filters for MOD files: `none`, `a500` (4.4 kHz low-pass), or `a1200`. E00 in a song turns on the Amiga's "LED" low-pass filter with any of them |
 | `-o` | | Write a WAV file instead of playing |
+| `-normalize` | | With `-o`, scale the output so that its peak is at full scale, instead of clipping loud parts |
 | `-v` | | Log rows as they play |
 
 `mod-info` prints the format, title, channel, instrument, pattern, and position counts, and the

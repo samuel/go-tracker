@@ -28,7 +28,7 @@ const (
 	sincTaps   = 16 // FIR taps per polyphase phase
 	sincHalf   = sincTaps / 2
 	sincPhases = 512   // number of polyphase sub-sample phases
-	sincBeta   = 6.0   // Kaiser window shape parameter (~80 dB stopband)
+	sincBeta   = 6.0   // Kaiser window shape parameter (~63 dB stopband)
 	sincCutoff = 0.454 // cutoff in cycles per sample (0.5 = Nyquist)
 )
 
@@ -59,6 +59,33 @@ var oversampleFilter = func() []float64 {
 	}
 	return taps
 }()
+
+// OversampleLoop oversamples a looped sample that plays up to point end and then repeats the points
+// from loopStart to loopEnd. It returns the data for each part at ratio times the rate: first is the
+// whole sample, where the points up to end continue into the loop, and loop is as long as loopEnd,
+// where the points from loopStart repeat without a break. Positions in both are multiplied by ratio.
+func OversampleLoop(sample []float32, ratio, end, loopStart, loopEnd int) (first, loop []float32) {
+	first = Oversample(sample, ratio)
+	loop = slices.Clone(first[:loopEnd*ratio])
+	if ratio <= 1 {
+		return first, loop
+	}
+	// Padding by the length of the filter keeps silence out of the points that are used.
+	const pad = oversampleTaps
+	period := sample[loopStart:loopEnd]
+	in := slices.Clone(sample[:end])
+	for i := range pad {
+		in = append(in, period[i%len(period)])
+	}
+	copy(first, Oversample(in, ratio)[:end*ratio])
+
+	in = in[:0]
+	for i := -pad; i < len(period)+pad; i++ {
+		in = append(in, period[(i%len(period)+len(period))%len(period)])
+	}
+	copy(loop[loopStart*ratio:], Oversample(in, ratio)[pad*ratio:(pad+len(period))*ratio])
+	return first, loop
+}
 
 // Oversample returns the sample at ratio times its rate (1 or 2), interpolated with a
 // half-band low-pass filter. The original points pass through unchanged.

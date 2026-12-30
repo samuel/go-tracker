@@ -122,6 +122,9 @@ type Instrument struct {
 	Stereo bool
 	Bits16 bool
 	Sample []float32
+	// LoopSample holds the points that play while looping, at the same positions as in Sample. Nil
+	// means that they come from Sample.
+	LoopSample []float32
 	// AdLib holds the 12 OPL register bytes of an AdLib instrument.
 	AdLib [12]byte
 }
@@ -369,7 +372,12 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) *Instru
 		pcm.Decode(inst.Sample, data, pcm.U8)
 	}
 	if oversample > 1 {
-		inst.Sample = mixer.Oversample(inst.Sample, oversample)
+		if inst.Loop {
+			inst.Sample, inst.LoopSample = mixer.OversampleLoop(inst.Sample, oversample, inst.LoopEnd,
+				inst.LoopStart, inst.LoopEnd)
+		} else {
+			inst.Sample = mixer.Oversample(inst.Sample, oversample)
+		}
 		inst.Length *= oversample
 		inst.LoopStart *= oversample
 		inst.LoopEnd *= oversample

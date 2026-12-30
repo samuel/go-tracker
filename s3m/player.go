@@ -707,7 +707,11 @@ func (p *Player) startSample(ch *channel, offset int) {
 	end := inst.Length
 	if inst.Loop {
 		end = inst.LoopEnd
-		ch.voice.SetLoop(inst.Sample, inst.LoopStart, inst.LoopEnd)
+		loop := inst.LoopSample
+		if loop == nil {
+			loop = inst.Sample
+		}
+		ch.voice.SetLoop(loop, inst.LoopStart, inst.LoopEnd)
 	} else {
 		ch.voice.SetLoop(nil, 0, 0)
 	}

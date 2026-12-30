@@ -44,7 +44,26 @@ type Instrument struct {
 	RepeatStart  int
 	RepeatLength int
 	Sample       []float32
-	Upsampling   int
+	// LoopSample holds the points that play while looping, at the same positions as in Sample. Nil
+	// means that they come from Sample.
+	LoopSample []float32
+	Upsampling int
+}
+
+// oversample raises the rate of the sample data by ratio.
+func (inst *Instrument) oversample(ratio int) {
+	if ratio <= 1 {
+		return
+	}
+	if inst.looped() {
+		inst.Sample, inst.LoopSample = mixer.OversampleLoop(inst.Sample, ratio, inst.firstEnd(),
+			inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
+		inst.RepeatStart *= ratio
+		inst.RepeatLength *= ratio
+	} else {
+		inst.Sample = mixer.Oversample(inst.Sample, ratio)
+	}
+	inst.Length *= ratio
 }
 
 // clampLoop fits the loop to the sample length. A loop that starts past the end is removed.
@@ -254,14 +273,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		data := buf[skip : skip+instrument.Length]
 		instrument.Sample = make([]float32, instrument.Length)
 		pcm.Decode(instrument.Sample, data, pcm.I8)
-		if upsample > 1 {
-			instrument.Sample = mixer.Oversample(instrument.Sample, upsample)
-			instrument.Length *= upsample
-			if instrument.RepeatLength > 2 {
-				instrument.RepeatStart *= upsample
-				instrument.RepeatLength *= upsample
-			}
-		}
+		instrument.oversample(upsample)
 	}
 	return mod, nil
 }

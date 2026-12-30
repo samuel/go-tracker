@@ -141,6 +141,30 @@ func TestOversample(t *testing.T) {
 	}
 }
 
+func TestOversampleLoop(t *testing.T) {
+	const period = 16
+	f := newTestFile()
+	data := make([]byte, 4*period)
+	want := make([]float64, 2*len(data))
+	for i := range want {
+		want[i] = 0.5 * math.Cos(math.Pi*float64(i)/period)
+	}
+	for i := range data {
+		data[i] = byte(int8(math.Round(128 * want[2*i])))
+	}
+	f.instruments = []*testInstrument{{typ: InstrumentSample, flags: sampleLoop, volume: 64, c2spd: 8363,
+		length: uint32(len(data)), loopStart: period, loopEnd: 3 * period, data: data}}
+	inst := decodeBytes(t, f.encode(), 2).Instruments[0]
+	if len(inst.LoopSample) != inst.LoopEnd {
+		t.Fatalf("loop data has %d points, want %d", len(inst.LoopSample), inst.LoopEnd)
+	}
+	for i := inst.LoopStart; i < inst.LoopEnd; i++ {
+		if got := float64(inst.LoopSample[i]); math.Abs(got-want[i]) > 0.01 {
+			t.Errorf("loop point %d = %v, want %v", i, got, want[i])
+		}
+	}
+}
+
 func TestAdLib(t *testing.T) {
 	f := newTestFile()
 	f.settings[4] = 16 // AdLib melody channel 1

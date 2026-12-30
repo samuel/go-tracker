@@ -3,7 +3,6 @@ package mod
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/samuel/gomod/mixer"
 )
@@ -96,30 +95,12 @@ type Player struct {
 	patternDelayLeft int  // row repetitions left
 	stop             bool // F00
 
-	amigaFilter amigaFilter
+	amigaFilter *amigaFilter
 	loops       *mixer.LoopDetector
 	loopState   []byte // buffer for songLooped
 	ended       bool
 	// seeking runs the song without output. It ignores the Loop option.
 	seeking bool
-}
-
-// amigaFilter is the Amiga's fixed one-pole low-pass output filter, which E0x turns on
-// and off.
-type amigaFilter struct {
-	enabled     bool
-	coeff       float64
-	left, right float32
-}
-
-func (f *amigaFilter) Filter(left, right float32) (float32, float32) {
-	if !f.enabled {
-		return left, right
-	}
-	coeff := float32(f.coeff)
-	f.left += coeff * (left - f.left)
-	f.right += coeff * (right - f.right)
-	return f.left, f.right
 }
 
 // NewPlayer returns a player for the mod. Channels follow the Amiga left, right, right, left
@@ -139,8 +120,6 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 	if opts.DefaultPan != nil {
 		separation = max(0, min(panningRange, *opts.DefaultPan))
 	}
-	fc := 3270.0
-	t := math.Tan(math.Pi * fc / float64(outputSampleRate))
 	m, err := mixer.NewMixer(outputSampleRate, mod.ChannelCount, DefaultBPM, &opts)
 	if err != nil {
 		return nil, err
@@ -158,11 +137,11 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 		timing:           opts.Timing,
 		periods:          periodsForType(mod.Type),
 		logf:             func(string, ...any) {},
-		amigaFilter:      amigaFilter{coeff: t / (1 + t)},
+		amigaFilter:      newAmigaFilter(outputSampleRate, opts.AmigaModel),
 		loops:            mixer.NewLoopDetector(rows),
 	}
 	m.SetGain(float32(2.0) / float32(mod.ChannelCount))
-	m.SetPostFilter(&player.amigaFilter)
+	m.SetPostFilter(player.amigaFilter)
 	for i := range mod.ChannelCount {
 		player.channels = append(player.channels, &channel{player: player, voice: m.Voice(i)})
 	}
@@ -177,8 +156,7 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 func (player *Player) reset() {
 	player.speed = DefaultSpeed
 	player.setTempo(initialTempo(player.mod))
-	player.amigaFilter.enabled = true
-	player.amigaFilter.left, player.amigaFilter.right = 0, 0
+	player.amigaFilter.reset()
 	for i, ch := range player.channels {
 		ch.voice.Reset()
 		*ch = channel{player: player, voice: ch.voice, panning: panningRange}

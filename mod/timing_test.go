@@ -83,15 +83,15 @@ func TestSeekRestoresState(t *testing.T) {
 	inst.Volume = 48
 	m := testMod(2, []*Instrument{inst}, [][]Note{
 		{{Instrument: 1, Period: 428, EffectCmd: fxSetSpeed, EffectData: 3}, fx(fxSetSpeed, 200)},
-		{fx(fxSetPanningPosition, 0x40), ext(0, 1)},
+		{fx(fxSetPanningPosition, 0x40), ext(0, 0)},
 	}, [][]Note{{{}, {}}, {{Period: 214}, {}}})
 	for _, loop := range []bool{false, true} {
 		p := newTestPlayer(t, m, &mixer.PlayerOptions{Loop: loop})
 		if err := p.Seek(1, 0); err != nil {
 			t.Fatal(err)
 		}
-		if p.speed != 3 || p.bpm != 200 || p.amigaFilter.enabled {
-			t.Errorf("speed %d, BPM %v, filter %v, want 3, 200, false", p.speed, p.bpm, p.amigaFilter.enabled)
+		if p.speed != 3 || p.bpm != 200 || !p.amigaFilter.led {
+			t.Errorf("speed %d, BPM %v, LED filter %v, want 3, 200, true", p.speed, p.bpm, p.amigaFilter.led)
 		}
 		ch := p.channels[0]
 		if ch.volume != 48 || ch.panning != 0x40*2-panningRange || ch.instrument != inst {

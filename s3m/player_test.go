@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/samuel/gomod/internal/rendertest"
 	"github.com/samuel/gomod/mixer"
 )
 
@@ -818,5 +819,30 @@ func TestSeekRestoresState(t *testing.T) {
 	}
 	if p.speed != m.InitialSpeed || p.ord != 2 || p.row != 2 {
 		t.Errorf("speed %d order %d row %d, want %d, 2, 2", p.speed, p.ord, p.row, m.InitialSpeed)
+	}
+}
+
+func TestSincSuppressesAliases(t *testing.T) {
+	// Two octaves above C-4 at a C2SPD of 44100, the sample plays at 4 points per output sample.
+	// Its tone is above half the output rate.
+	inst := rampInstrument(40000, false)
+	inst.C2Spd = testRate
+	for i := range inst.Sample {
+		inst.Sample[i] = float32(0.5 * math.Sin(2*math.Pi*0.3*float64(i)))
+	}
+	level := func(mode mixer.Interpolation) float64 {
+		m := testModule(1, []*Instrument{inst}, [][]Note{{note(6, 0, 1)}})
+		p := newTestPlayer(t, m, &mixer.PlayerOptions{Interpolation: mode})
+		buf := [][]float32{make([]float32, 8000), make([]float32, 8000)}
+		if _, err := p.Process(buf); err != nil {
+			t.Fatal(err)
+		}
+		if d := p.channels[0].voice.Delta(); math.Abs(d-4) > 0.05 {
+			t.Fatalf("delta %v, want about 4", d)
+		}
+		return rendertest.RMS(buf[0][100:])
+	}
+	if db := 20 * math.Log10(level(mixer.Sinc)/level(mixer.Linear)); db > -55 {
+		t.Errorf("alias at %.1f dB of the level with linear interpolation, want at most -55", db)
 	}
 }

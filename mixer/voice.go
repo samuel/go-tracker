@@ -169,7 +169,7 @@ func (v *Voice) interpolate(mode Interpolation) float32 {
 	frac := v.pos - fl
 	switch mode {
 	case ZeroHold:
-		return v.at(int(math.Floor(v.pos + 0.5)))
+		return v.at(n)
 	case Hermite: // 4-point, 3rd-order Hermite (x-form)
 		var buf [4]float32
 		v.gather(buf[:], n-1)

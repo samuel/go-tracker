@@ -11,12 +11,15 @@ import (
 
 	"github.com/samuel/gomod"
 	"github.com/samuel/gomod/mixer"
+	"samuelks.com/dsp"
 	"samuelks.com/dsp/pcm"
 	"samuelks.com/dsp/sampleio"
 )
 
 var (
 	flagInterpolation = flag.String("inter", "linear", "Interpolation (zerohold, linear, hermite, optimal, sinc)")
+	flagModel         = flag.String("model", "none", "Amiga output filters for MOD: none, a500, or a1200")
+	flagNormalize     = flag.Bool("normalize", false, "Scale the output so that its peak is at full scale, without clipping. Needs -o")
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
 	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset")
@@ -54,6 +57,13 @@ func run() error {
 	if !ok {
 		return fmt.Errorf("unknown timing: %s", *flagTiming)
 	}
+	model, ok := mixer.AmigaModelFromName[*flagModel]
+	if !ok {
+		return fmt.Errorf("unknown Amiga model: %s", *flagModel)
+	}
+	if *flagNormalize && *flagOutPath == "" {
+		return errors.New("-normalize needs -o")
+	}
 	if *flagOversample != 1 && *flagOversample != 2 {
 		return fmt.Errorf("-oversample must be 1 or 2, got %d", *flagOversample)
 	}
@@ -84,13 +94,23 @@ func run() error {
 		fmt.Printf("%2d %s\n", i+1, name)
 	}
 
-	opts := &mixer.PlayerOptions{Interpolation: interp, Timing: timing}
+	opts := &mixer.PlayerOptions{Interpolation: interp, Timing: timing, AmigaModel: model, NoGainLimit: *flagNormalize}
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "pan" {
 			opts.DefaultPan = flagPan
 		}
 	})
-	player, err := song.NewPlayer(outputSampleRate, opts)
+	gain := float32(1)
+	if *flagNormalize {
+		player, err := newPlayer(song, opts)
+		if err != nil {
+			return err
+		}
+		if gain, err = normalizeGain(player); err != nil {
+			return err
+		}
+	}
+	player, err := newPlayer(song, opts)
 	if err != nil {
 		return err
 	}
@@ -100,32 +120,57 @@ func run() error {
 		})
 	}
 
-	if *flagStart != 0 {
-		if err := player.Seek(*flagStart, 0); err != nil {
-			return err
-		}
-	}
-
 	if *flagOutPath != "" {
-		return writeWAV(player, *flagOutPath)
+		return writeWAV(player, *flagOutPath, gain)
 	}
 	return play(player)
 }
 
-// writeWAV renders the song to a 16-bit stereo WAV file.
-func writeWAV(player gomod.Player, path string) error {
+// newPlayer returns a player at the -start position.
+func newPlayer(song gomod.Module, opts *mixer.PlayerOptions) (gomod.Player, error) {
+	player, err := song.NewPlayer(outputSampleRate, opts)
+	if err != nil {
+		return nil, err
+	}
+	if *flagStart != 0 {
+		if err := player.Seek(*flagStart, 0); err != nil {
+			return nil, err
+		}
+	}
+	return player, nil
+}
+
+// normalizeGain plays the song to the end and returns the gain that brings its peak to full scale.
+func normalizeGain(player gomod.Player) (float32, error) {
+	var peak float32
+	err := render(player, func(samples [][]float32) error {
+		for _, s := range samples {
+			for _, v := range s {
+				peak = max(peak, v, -v)
+			}
+		}
+		return nil
+	})
+	if err != nil || peak == 0 {
+		return 1, err
+	}
+	return 1 / peak, nil
+}
+
+// writeWAV renders the song to a 16-bit stereo WAV file, with gain applied.
+func writeWAV(player gomod.Player, path string, gain float32) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("failed to create file '%s': %w", path, err)
 	}
-	err = renderWAV(player, f)
+	err = renderWAV(player, f, gain)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	return err
 }
 
-func renderWAV(player gomod.Player, f *os.File) error {
+func renderWAV(player gomod.Player, f *os.File, gain float32) error {
 	w, err := sampleio.NewWriter(f, sampleio.Layout{
 		Format:   pcm.I16LE,
 		Rate:     outputSampleRate,
@@ -133,7 +178,13 @@ func renderWAV(player gomod.Player, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	err = renderSamples(player, w)
+	err = render(player, func(samples [][]float32) error {
+		for _, s := range samples {
+			dsp.VScale(s, s, gain)
+		}
+		_, err := w.WritePlanar(samples)
+		return err
+	})
 	// Close writes the header sizes, so the file stays valid when rendering fails.
 	if cerr := w.Close(); err == nil {
 		err = cerr
@@ -141,7 +192,8 @@ func renderWAV(player gomod.Player, f *os.File) error {
 	return err
 }
 
-func renderSamples(player gomod.Player, w *sampleio.Writer) error {
+// render plays the song to the end and calls fn with each block of samples.
+func render(player gomod.Player, fn func(samples [][]float32) error) error {
 	buf := [][]float32{
 		make([]float32, renderFrames),
 		make([]float32, renderFrames),
@@ -149,7 +201,7 @@ func renderSamples(player gomod.Player, w *sampleio.Writer) error {
 	for {
 		n, err := player.Process(buf)
 		if n != 0 {
-			if _, err := w.WritePlanar([][]float32{buf[0][:n], buf[1][:n]}); err != nil {
+			if err := fn([][]float32{buf[0][:n], buf[1][:n]}); err != nil {
 				return err
 			}
 		}
