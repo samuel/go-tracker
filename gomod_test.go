@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/samuel/gomod/mixer"
+	"github.com/samuel/gomod/xm"
 )
 
 func TestLoad(t *testing.T) {
@@ -73,15 +74,38 @@ func TestLoadS3M(t *testing.T) {
 }
 
 func TestLoadUnsupported(t *testing.T) {
-	for _, signature := range []string{"Extended Module: ", "IMPM"} {
+	for _, tt := range []struct {
+		signature string
+		want      error
+	}{
+		{"IMPM", ErrUnsupportedFormat},
+		{"Extended Module: ", xm.ErrUnsupportedVersion},
+	} {
 		b := make([]byte, 4096)
-		copy(b, signature)
+		copy(b, tt.signature)
 		m, err := Load(bytes.NewReader(b), 1)
-		if !errors.Is(err, ErrUnsupportedFormat) {
-			t.Errorf("%q: error %v, want ErrUnsupportedFormat", signature, err)
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%q: error %v, want %v", tt.signature, err, tt.want)
 		}
 		if m != nil {
-			t.Errorf("%q: module %v returned with the error", signature, m)
+			t.Errorf("%q: module %v returned with the error", tt.signature, m)
 		}
+	}
+}
+
+func TestLoadXM(t *testing.T) {
+	b, err := os.ReadFile("testdata/xm/NoteOff.xm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(bytes.NewReader(b), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Format() != "XM" || m.Channels() < 2 {
+		t.Errorf("format %q, %d channels", m.Format(), m.Channels())
+	}
+	if _, err := m.NewPlayer(44100, nil); err != nil {
+		t.Error(err)
 	}
 }

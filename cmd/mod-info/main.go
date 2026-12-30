@@ -59,7 +59,7 @@ func (s *scanner) scan(path string) error {
 // moduleExt returns the lowercase extension of path if it is a file to scan.
 func moduleExt(path string) string {
 	switch ext := strings.ToLower(filepath.Ext(path)); ext {
-	case ".zip", ".mod", ".s3m":
+	case ".zip", ".mod", ".s3m", ".xm":
 		return ext
 	}
 	return ""

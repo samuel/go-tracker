@@ -46,7 +46,7 @@ func main() {
 	log.SetFlags(0)
 	flag.Usage = func() {
 		//nolint:errcheck // usage text, nothing to do on failure
-		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.{mod,s3m}\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "usage: %s [flags] file.{mod,s3m,xm}\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()

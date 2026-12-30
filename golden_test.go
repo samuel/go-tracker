@@ -17,8 +17,9 @@ import (
 
 const (
 	goldenRate = 44100
-	// goldenSeconds limits the length of each render.
-	goldenSeconds = 20
+	// goldenSeconds limits the length of each render. The many XM files get less.
+	goldenSeconds   = 20
+	goldenSecondsXM = 5
 )
 
 // TestGolden checks that the output for the files in testdata is bit-exact with stored renders.
@@ -45,7 +46,7 @@ func TestGolden(t *testing.T) {
 	renders := 0
 	for _, file := range files {
 		base := filepath.Base(file)
-		if filepath.Ext(file) == ".md" {
+		if ext := filepath.Ext(file); ext == ".md" || ext == ".txt" {
 			continue
 		}
 		for name, mode := range mixer.InterpolationFromName {
@@ -87,9 +88,13 @@ func renderGolden(t *testing.T, file string, mode mixer.Interpolation, oversampl
 	if err != nil {
 		t.Fatal(err)
 	}
+	seconds := goldenSeconds
+	if m.Format() == "XM" {
+		seconds = goldenSecondsXM
+	}
 	var out []float32
 	buf := [][]float32{make([]float32, 4096), make([]float32, 4096)}
-	for len(out) < 2*goldenRate*goldenSeconds {
+	for len(out) < 2*goldenRate*seconds {
 		n, err := p.Process(buf)
 		for i := range n {
 			out = append(out, buf[0][i], buf[1][i])

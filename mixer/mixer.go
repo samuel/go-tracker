@@ -31,7 +31,7 @@ type PlayerOptions struct {
 	AmigaModel AmigaModel
 	// VolumeRamp is how long volume and panning changes take, up to MaxVolumeRamp. Notes also fade
 	// in, and fade out when cut off, which prevents clicks but softens sharp attacks. Nil uses the
-	// format's default, which is 0 (off) for MOD and S3M.
+	// format's default: 5 ms for XM, and 0 (off) for MOD and S3M.
 	VolumeRamp *time.Duration
 }
 
@@ -115,6 +115,7 @@ type Mixer struct {
 	samplesPerTick    float64
 	samplesToNextTick int
 	tickFraction      float64 // part of a sample carried over to the next tick
+	immediateTempo    bool
 }
 
 // NewMixer returns a mixer with the given number of voices and tempo. Formats can use more voices than
@@ -157,13 +158,18 @@ func (m *Mixer) OutputRate() int {
 }
 
 // SetBPM sets the tempo, which determines the tick duration. Called during a tick, it
-// changes the length of the next tick.
+// changes the length of the next tick, unless SetImmediateTempo is on.
 func (m *Mixer) SetBPM(bpm float64) error {
 	if !(bpm > 0) || math.IsInf(bpm, 0) {
 		return fmt.Errorf("mixer: invalid BPM %v", bpm)
 	}
 	m.samplesPerTick = float64(m.outputRate) * 60 / (24 * bpm)
 	return nil
+}
+
+// SetImmediateTempo sets whether a tempo change during a tick also changes the length of that tick.
+func (m *Mixer) SetImmediateTempo(on bool) {
+	m.immediateTempo = on
 }
 
 // SetGain sets the gain applied to the mix.
@@ -199,10 +205,15 @@ func (m *Mixer) Process(out [][]float32, seq Sequencer) (int, error) {
 	}
 	for start := 0; start < len(out[0]); {
 		if m.samplesToNextTick <= 0 {
-			whole, fraction := math.Modf(m.samplesPerTick + m.tickFraction)
+			samplesPerTick := m.samplesPerTick
+			err := seq.Tick()
+			if m.immediateTempo {
+				samplesPerTick = m.samplesPerTick
+			}
+			whole, fraction := math.Modf(samplesPerTick + m.tickFraction)
 			m.samplesToNextTick = max(1, int(whole))
 			m.tickFraction = fraction
-			if err := seq.Tick(); err != nil {
+			if err != nil {
 				return start, err
 			}
 			m.startTick()
@@ -220,7 +231,7 @@ func (m *Mixer) startTick() {
 	m.active = m.active[:0]
 	for _, v := range m.voices {
 		if v.playing || (v.fade != nil && v.fade.playing) {
-			v.startTick()
+			v.startTick(m.samplesToNextTick)
 			m.active = append(m.active, v)
 		}
 	}

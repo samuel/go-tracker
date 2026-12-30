@@ -32,6 +32,8 @@ type Voice struct {
 	rightGain float32
 
 	ramp volumeRamp
+	// tickRamp makes volume changes take the whole tick.
+	tickRamp bool
 	// fade plays the end of the sound that a trigger or stop cut off. It is nil without ramping.
 	fade *Voice
 	sinc *sincCache
@@ -46,15 +48,15 @@ type volumeRamp struct {
 	remaining               int
 }
 
-// setTarget starts a ramp if the target changes.
-func (r *volumeRamp) setTarget(left, right float32) {
+// setTarget starts a ramp of length samples if the target changes.
+func (r *volumeRamp) setTarget(left, right float32, length int) {
 	if left == r.targetLeft && right == r.targetRight {
 		return
 	}
 	r.targetLeft, r.targetRight = left, right
-	r.stepLeft = (left - r.left) / float32(r.length)
-	r.stepRight = (right - r.right) / float32(r.length)
-	r.remaining = r.length
+	r.stepLeft = (left - r.left) / float32(length)
+	r.stepRight = (right - r.right) / float32(length)
+	r.remaining = length
 }
 
 func (r *volumeRamp) advance() {
@@ -98,7 +100,7 @@ func (v *Voice) cut() {
 		*v.fade = *v
 		v.fade.fade = nil
 		v.fade.sinc = sinc
-		v.fade.ramp.setTarget(0, 0)
+		v.fade.ramp.setTarget(0, 0, v.ramp.length)
 	}
 	v.ramp = volumeRamp{length: v.ramp.length}
 }
@@ -161,6 +163,12 @@ func (v *Voice) SetVolume(volume float32) {
 	v.volume = volume
 }
 
+// SetTickRamp sets whether volume and gain changes take the whole tick instead of
+// PlayerOptions.VolumeRamp. It has no effect if ramping is off.
+func (v *Voice) SetTickRamp(on bool) {
+	v.tickRamp = on
+}
+
 // SetGains sets the gain of each side, which is multiplied by the volume. A negative gain inverts the
 // side. A mono sample plays on both sides, and each side of a stereo sample on its own.
 func (v *Voice) SetGains(left, right float32) {
@@ -193,10 +201,15 @@ func sameSlice(a, b []float32) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-// startTick applies the changes that a tick made to the volume and gains.
-func (v *Voice) startTick() {
+// startTick applies the changes that a tick made to the volume and gains. The tick has the given number
+// of output samples.
+func (v *Voice) startTick(samples int) {
 	if v.ramp.length > 0 {
-		v.ramp.setTarget(v.volume*v.leftGain, v.volume*v.rightGain)
+		length := v.ramp.length
+		if v.tickRamp {
+			length = samples
+		}
+		v.ramp.setTarget(v.volume*v.leftGain, v.volume*v.rightGain, length)
 	}
 }
 
@@ -248,8 +261,8 @@ func (v *Voice) advance() {
 	}
 	over := v.pos - v.end
 	length := float64(v.loopEnd - v.loopStart)
-	for over >= length {
-		over -= length
+	if over >= length {
+		over = math.Mod(over, length)
 	}
 	v.sample = v.loopSample
 	v.pos = float64(v.loopStart) + over
