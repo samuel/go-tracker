@@ -52,6 +52,10 @@ func TestEncodeModRoundTrip(t *testing.T) {
 		{"M.K.", 4, 31, "M.K."},
 		{"8CHN", 8, 31, "8CHN"},
 		{"32CH", 32, 31, "32CH"},
+		{"FLT4", 4, 31, "FLT4"},
+		{"FLT8", 8, 31, "FLT8"},
+		{"EXO8", 8, 31, "EXO8"},
+		{"FA06", 6, 31, "FA06"},
 		{"Soundtracker", 4, 15, ""},
 	}
 	for _, tt := range tests {
@@ -84,18 +88,25 @@ func TestEncodeModRoundTrip(t *testing.T) {
 }
 
 func TestEncodeModKeepsUnusedPatterns(t *testing.T) {
-	m := roundTripMod(4, 31, "M.K.")
-	m.PatternTable = []int{1}
-	var buf bytes.Buffer
-	if err := EncodeMod(&buf, m); err != nil {
-		t.Fatal(err)
-	}
-	got, err := DecodeMod(bytes.NewReader(buf.Bytes()), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, m) {
-		t.Errorf("decoded mod differs: %d patterns, table %v", len(got.Patterns), got.PatternTable)
+	for _, tt := range []struct {
+		channels int
+		tag      string
+	}{{4, "M.K."}, {8, "FLT8"}} {
+		t.Run(tt.tag, func(t *testing.T) {
+			m := roundTripMod(tt.channels, 31, tt.tag)
+			m.PatternTable = []int{1}
+			var buf bytes.Buffer
+			if err := EncodeMod(&buf, m); err != nil {
+				t.Fatal(err)
+			}
+			got, err := DecodeMod(bytes.NewReader(buf.Bytes()), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, m) {
+				t.Errorf("decoded mod differs: %d patterns, table %v", len(got.Patterns), got.PatternTable)
+			}
+		})
 	}
 }
 
@@ -174,6 +185,16 @@ func TestEncodeModInvalid(t *testing.T) {
 		})
 	}
 
+	t.Run("FLT8 pattern above 63", func(t *testing.T) {
+		m := roundTripMod(8, 31, "FLT8")
+		for len(m.Patterns) < 65 {
+			m.Patterns = append(m.Patterns, m.Patterns[0])
+		}
+		m.PatternTable[0] = 64
+		if err := EncodeMod(&bytes.Buffer{}, m); err == nil {
+			t.Fatal("expected error")
+		}
+	})
 	t.Run("soundtracker repeat start", func(t *testing.T) {
 		m := roundTripMod(4, 15, "")
 		m.Instruments[0].RepeatStart = 64

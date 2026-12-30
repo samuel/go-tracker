@@ -2,6 +2,7 @@
 package gomod
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,9 @@ import (
 	"github.com/samuel/gomod/mod"
 	"github.com/samuel/gomod/s3m"
 )
+
+// ErrUnsupportedFormat is returned by Load for module formats that it recognizes but can't play.
+var ErrUnsupportedFormat = errors.New("gomod: unsupported format")
 
 // Module is a decoded song in any format.
 type Module interface {
@@ -29,7 +33,7 @@ type Module interface {
 type Player = mixer.Player
 
 // Load decodes a MOD or S3M module, detecting its format. Sample data is oversampled by
-// oversample (1 or 2).
+// oversample (1 or 2). It returns ErrUnsupportedFormat for XM and IT files.
 func Load(r io.ReadSeeker, oversample int) (Module, error) {
 	header := make([]byte, 0x60)
 	n, err := io.ReadFull(r, header)
@@ -45,6 +49,13 @@ func Load(r io.ReadSeeker, oversample int) (Module, error) {
 			return nil, err
 		}
 		return m, nil
+	}
+	// XM and IT files must not reach the MOD decoder, which also reads files without a signature.
+	switch {
+	case bytes.HasPrefix(header[:n], []byte("Extended Module: ")):
+		return nil, fmt.Errorf("%w: XM", ErrUnsupportedFormat)
+	case bytes.HasPrefix(header[:n], []byte("IMPM")):
+		return nil, fmt.Errorf("%w: IT", ErrUnsupportedFormat)
 	}
 	m, err := mod.DecodeMod(r, oversample)
 	if err != nil {

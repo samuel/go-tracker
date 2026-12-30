@@ -10,7 +10,7 @@ import (
 // Format returns "MOD" followed by the format tag, such as "MOD M.K.". Soundtracker files have
 // no tag.
 func (m *Mod) Format() string {
-	if _, ok := channelsForTag(m.Type); !ok {
+	if _, ok := layoutForTag(m.Type); !ok {
 		return "MOD"
 	}
 	return "MOD " + m.Type

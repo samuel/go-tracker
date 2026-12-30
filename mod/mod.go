@@ -1,14 +1,19 @@
 package mod
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/pcm"
 )
+
+// ErrInvalidFormat is returned for data that isn't a MOD file.
+var ErrInvalidFormat = errors.New("mod: invalid format")
 
 type Mod struct {
 	Type            string
@@ -42,9 +47,19 @@ type Instrument struct {
 	Upsampling   int
 }
 
+// clampLoop fits the loop to the sample length. A loop that starts past the end is removed.
+func (inst *Instrument) clampLoop() {
+	if inst.RepeatStart >= inst.Length {
+		inst.RepeatStart = 0
+		inst.RepeatLength = 0
+	} else if inst.RepeatStart+inst.RepeatLength > inst.Length {
+		inst.RepeatLength = inst.Length - inst.RepeatStart
+	}
+}
+
 // DecodeMod reads a Mod file from the provided reader. It optionally upsamples (oversamples) the instruments
-// by a ratio of 1 or 2. A ratio of 0 is treated as 1. If an error is encountered then the mod may still be
-// returned but is not guaranteed to be complete.
+// by a ratio of 1 or 2. A ratio of 0 is treated as 1. Samples cut off by the end of the file are shortened.
+// If an error is encountered then the mod may still be returned but is not guaranteed to be complete.
 func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	if upsample == 0 {
 		upsample = 1
@@ -59,7 +74,9 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	if _, err := rd.Seek(1080, 0); err != nil {
 		return nil, fmt.Errorf("mod: seek to type tag failed: %w", err)
 	}
-	if _, err := io.ReadFull(rd, buf[:4]); err != nil {
+	if _, err := io.ReadFull(rd, buf[:4]); isEOF(err) {
+		return nil, fmt.Errorf("%w: file is too short", ErrInvalidFormat)
+	} else if err != nil {
 		return nil, fmt.Errorf("mod: type tag read failed: %w", err)
 	}
 	if _, err := rd.Seek(0, 0); err != nil {
@@ -68,12 +85,13 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 
 	nSamples := 31
 	typ := string(buf[:4])
-	nChannels, ok := channelsForTag(typ)
+	layout, ok := layoutForTag(typ)
 	if !ok {
 		// Soundtracker: no tag, 15 samples.
 		nSamples = 15
-		nChannels = 4
+		layout.channels = 4
 	}
+	nChannels := layout.channels
 	if nChannels < 1 {
 		return nil, fmt.Errorf("mod: invalid channel count in type %q", typ)
 	}
@@ -113,6 +131,9 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		if instrument.Finetune > 7 {
 			instrument.Finetune -= 16
 		}
+		if nSamples == 15 && instrument.Volume > 64 {
+			return nil, fmt.Errorf("%w: no known type tag, and sample %d has volume %d", ErrInvalidFormat, i+1, instrument.Volume)
+		}
 		instrument.Volume = min(instrument.Volume, 64)
 		if nSamples == 15 {
 			if instrument.RepeatStart < instrument.Length {
@@ -123,12 +144,7 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		} else {
 			instrument.RepeatStart *= 2
 		}
-		if instrument.RepeatStart >= instrument.Length {
-			instrument.RepeatStart = 0
-			instrument.RepeatLength = 0
-		} else if instrument.RepeatStart+instrument.RepeatLength > instrument.Length {
-			instrument.RepeatLength = instrument.Length - instrument.RepeatStart
-		}
+		instrument.clampLoop()
 		mod.Instruments = append(mod.Instruments, instrument)
 		maxSampleLength = max(maxSampleLength, skips[i]+instrument.Length)
 	}
@@ -142,12 +158,23 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	}
 	nSongPositions := int(buf[0])
 	mod.RestartPosition = int(buf[1])
+	if nSamples == 15 {
+		if nSongPositions < 1 || nSongPositions > 128 {
+			return nil, fmt.Errorf("%w: no known type tag, and %d song positions", ErrInvalidFormat, nSongPositions)
+		}
+		if p := slices.Max(buf[2:130]); p > 0x7f {
+			return nil, fmt.Errorf("%w: no known type tag, and pattern number %d", ErrInvalidFormat, p)
+		}
+	}
 	if nSongPositions > 128 {
 		return mod, fmt.Errorf("mod: nSongPositions is greater than 128: %d", nSongPositions)
 	}
 	mod.PatternTable = make([]int, nSongPositions)
 	for i := range nSongPositions {
 		mod.PatternTable[i] = int(buf[2+i])
+		if layout.paired {
+			mod.PatternTable[i] /= 2
+		}
 	}
 
 	// Find highest pattern number, giving the number of patterns. All 128 entries are
@@ -161,9 +188,18 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 		}
 		nPatterns = max(nPatterns, int(p))
 	}
+	if layout.paired {
+		nPatterns /= 2
+	}
 	nPatterns++
 
+	if _, err := io.ReadFull(rd, buf[:len(layout.extraHeader)]); err != nil {
+		return mod, fmt.Errorf("mod: extra header read failed: %w", err)
+	}
+
 	// Read and parse patterns
+
+	storedChannels := layout.storedChannels()
 
 	patternSize := 64 * mod.ChannelCount * 4
 	mod.Patterns = make([][][]Note, nPatterns)
@@ -175,17 +211,21 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			return mod, fmt.Errorf("mod: pattern %d read failed: %w", pattern, err)
 		}
 		mod.Patterns[pattern] = make([][]Note, 64)
-		offset := 0
-		for row := range 64 {
+		for row := range mod.Patterns[pattern] {
 			mod.Patterns[pattern][row] = make([]Note, nChannels)
-			for channel := 0; channel < nChannels; channel++ {
-				mod.Patterns[pattern][row][channel] = Note{
-					Instrument: int(buf[offset]&0xf0) | int(buf[offset+2]>>4),
-					Period:     int(buf[offset]&0x0f)<<8 | int(buf[offset+1]),
-					EffectCmd:  int(buf[offset+2] & 0x0f),
-					EffectData: int(buf[offset+3]),
+		}
+		offset := 0
+		for first := 0; first < nChannels; first += storedChannels {
+			for _, notes := range mod.Patterns[pattern] {
+				for channel := first; channel < first+storedChannels; channel++ {
+					notes[channel] = Note{
+						Instrument: int(buf[offset]&0xf0) | int(buf[offset+2]>>4),
+						Period:     int(buf[offset]&0x0f)<<8 | int(buf[offset+1]),
+						EffectCmd:  int(buf[offset+2] & 0x0f),
+						EffectData: int(buf[offset+3]),
+					}
+					offset += 4
 				}
-				offset += 4
 			}
 		}
 	}
@@ -200,7 +240,15 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 			continue
 		}
 		skip := skips[instrumentIndex]
-		if _, err := io.ReadFull(rd, buf[:skip+instrument.Length]); err != nil {
+		n, err := io.ReadFull(rd, buf[:skip+instrument.Length])
+		if isEOF(err) {
+			// Keep the whole 16-bit words that are there, since lengths are in words.
+			instrument.Length = max(0, n-skip) &^ 1
+			instrument.clampLoop()
+			if instrument.Length == 0 {
+				continue
+			}
+		} else if err != nil {
 			return mod, fmt.Errorf("mod: instrument %d read failed: %w", instrumentIndex, err)
 		}
 		data := buf[skip : skip+instrument.Length]
@@ -218,36 +266,67 @@ func DecodeMod(rd io.ReadSeeker, upsample int) (*Mod, error) {
 	return mod, nil
 }
 
-// channelsForTag returns the channel count for a 31-sample mod type tag. It reports false
-// for unknown tags, which are read as 15-sample Soundtracker mods.
-func channelsForTag(tag string) (int, bool) {
+// isEOF reports whether err means that the file ended before or during a read.
+func isEOF(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// tagLayout is how a file with a type tag stores its patterns.
+type tagLayout struct {
+	channels int
+	// paired means that a pattern is stored as two 4-channel patterns, for channels 1 to 4 and
+	// 5 to 8. The pattern table has the number of the first.
+	paired bool
+	// extraHeader is written between the type tag and the patterns.
+	extraHeader string
+}
+
+// storedChannels returns the number of channels in each stored pattern.
+func (l tagLayout) storedChannels() int {
+	if l.paired {
+		return l.channels / 2
+	}
+	return l.channels
+}
+
+// layoutForTag returns the layout for a 31-sample mod type tag. It reports false for unknown
+// tags, which are read as 15-sample Soundtracker mods.
+func layoutForTag(tag string) (tagLayout, bool) {
 	switch tag {
-	case "M.K.", "M!K!", "FLT4", "EXO4":
-		return 4, true
-	case "FLT8", "EXO8", "OKTA", "CD81":
-		return 8, true
+	case "M.K.", "M!K!", "M&K!", "FEST", "N.T.", "NSMS", "LARD", "PATT", "FLT4", "EXO4":
+		return tagLayout{channels: 4}, true
+	case "CD61":
+		return tagLayout{channels: 6}, true
+	case "OKTA", "OCTA", "CD81", "WARD":
+		return tagLayout{channels: 8}, true
+	case "FLT8", "EXO8":
+		return tagLayout{channels: 8, paired: true}, true
+	case "FA04", "FA05", "FA06", "FA07", "FA08":
+		// Digital Tracker
+		return tagLayout{channels: int(tag[3] - '0'), extraHeader: "\x00\x40\x00\x00"}, true
 	}
 	if len(tag) != 4 {
-		return 0, false
+		return tagLayout{}, false
 	}
-	// Fasttracker: "xCHN" or "xxCH".
 	var digits string
 	switch {
 	case tag[1:] == "CHN":
 		digits = tag[:1]
-	case tag[2:] == "CH":
+	case tag[2:] == "CH", tag[2:] == "CN":
 		digits = tag[:2]
+	case tag[:3] == "TDZ":
+		digits = tag[3:]
 	default:
-		return 0, false
+		return tagLayout{}, false
 	}
 	for _, c := range digits {
 		if c < '0' || c > '9' {
-			return 0, false
+			return tagLayout{}, false
 		}
 	}
 	// A count of 0 is still a tag, so it isn't read as a Soundtracker mod.
 	n, _ := strconv.Atoi(digits)
-	return n, true
+	return tagLayout{channels: n}, true
 }
 
 const (
@@ -256,10 +335,13 @@ const (
 	stOffsetTag = 1080
 	// stHeaderSize is the size of a 15-sample mod's header.
 	stHeaderSize = 20 + 15*30 + 130
+	// maxHeaderTail is the largest size of the pattern table, type tag, and extra header.
+	maxHeaderTail = 130 + 4 + 4
 )
 
 // validateEncode checks that mod can be written in a form that DecodeMod reads back unchanged.
 func validateEncode(mod *Mod) error {
+	maxPattern := 0x7f
 	if mod.ChannelCount < 1 {
 		return fmt.Errorf("mod: invalid channel count %d", mod.ChannelCount)
 	}
@@ -275,12 +357,15 @@ func validateEncode(mod *Mod) error {
 			return fmt.Errorf("mod: 15-sample mods have 4 channels, not %d", mod.ChannelCount)
 		}
 	case 31:
-		n, ok := channelsForTag(mod.Type)
+		layout, ok := layoutForTag(mod.Type)
 		if !ok {
 			return fmt.Errorf("mod: unknown type tag %q", mod.Type)
 		}
-		if n != mod.ChannelCount {
-			return fmt.Errorf("mod: type tag %q is for %d channels, not %d", mod.Type, n, mod.ChannelCount)
+		if layout.channels != mod.ChannelCount {
+			return fmt.Errorf("mod: type tag %q is for %d channels, not %d", mod.Type, layout.channels, mod.ChannelCount)
+		}
+		if layout.paired {
+			maxPattern /= 2
 		}
 	default:
 		return fmt.Errorf("mod: instrument count must be 15 or 31, got %d", len(mod.Instruments))
@@ -302,7 +387,7 @@ func validateEncode(mod *Mod) error {
 	// doesn't use are kept by writing the last pattern number in the last, unused entry.
 	highest := 0
 	for pos, p := range mod.PatternTable {
-		if p < 0 || p > 0x7f {
+		if p < 0 || p > maxPattern {
 			return fmt.Errorf("mod: pattern table entry %d is out of range: %d", pos, p)
 		}
 		highest = max(highest, p)
@@ -312,8 +397,8 @@ func validateEncode(mod *Mod) error {
 		return fmt.Errorf("mod: the pattern table references %d patterns, but there are %d", highest+1, len(mod.Patterns))
 	case len(mod.Patterns) > highest+1 && len(mod.PatternTable) == 128:
 		return fmt.Errorf("mod: %d patterns are stored but the full pattern table references %d", len(mod.Patterns), highest+1)
-	case len(mod.Patterns) > 128:
-		return fmt.Errorf("mod: %d patterns is more than 128", len(mod.Patterns))
+	case len(mod.Patterns) > maxPattern+1:
+		return fmt.Errorf("mod: %d patterns is more than %d", len(mod.Patterns), maxPattern+1)
 	}
 	for i, pattern := range mod.Patterns {
 		if len(pattern) != rowsPerPattern {
@@ -336,7 +421,7 @@ func validateEncode(mod *Mod) error {
 		// The tag offset holds pattern data, which must not look like a tag.
 		var b [4]byte
 		encodeNote(b[:], mod.Patterns[0][(stOffsetTag-stHeaderSize)/16][0])
-		if _, ok := channelsForTag(string(b[:])); ok {
+		if _, ok := layoutForTag(string(b[:])); ok {
 			return fmt.Errorf("mod: pattern 0 data reads as type tag %q", b[:])
 		}
 	}
@@ -394,7 +479,16 @@ func EncodeMod(w io.Writer, mod *Mod) error {
 		return err
 	}
 
-	buf := make([]byte, max(130+4, rowsPerPattern*mod.ChannelCount*4))
+	layout := tagLayout{channels: mod.ChannelCount}
+	if len(mod.Instruments) == 31 {
+		layout, _ = layoutForTag(mod.Type)
+	}
+	storedPatterns := 1
+	if layout.paired {
+		storedPatterns = 2
+	}
+
+	buf := make([]byte, max(maxHeaderTail, rowsPerPattern*mod.ChannelCount*4))
 	clear(buf[:20])
 	copy(buf, mod.Name)
 	if _, err := w.Write(buf[:20]); err != nil {
@@ -419,29 +513,31 @@ func EncodeMod(w io.Writer, mod *Mod) error {
 	}
 
 	// Unused pattern table entries are 0, apart from the last.
-	clear(buf[:130+4])
+	clear(buf[:maxHeaderTail])
 	buf[0] = byte(len(mod.PatternTable))
 	buf[1] = byte(mod.RestartPosition)
 	for i, v := range mod.PatternTable {
-		buf[2+i] = byte(v)
+		buf[2+i] = byte(v * storedPatterns)
 	}
 	if len(mod.PatternTable) < 128 {
-		buf[2+127] = byte(len(mod.Patterns) - 1)
+		buf[2+127] = byte((len(mod.Patterns) - 1) * storedPatterns)
 	}
 	n := 130
 	if len(mod.Instruments) == 31 {
-		copy(buf[130:130+4], mod.Type)
-		n += 4
+		n += copy(buf[n:], mod.Type)
+		n += copy(buf[n:], layout.extraHeader)
 	}
 	if _, err := w.Write(buf[:n]); err != nil {
 		return fmt.Errorf("mod: failed to write pattern table: %w", err)
 	}
 	for _, pattern := range mod.Patterns {
 		offset := 0
-		for _, row := range pattern {
-			for _, note := range row {
-				encodeNote(buf[offset:], note)
-				offset += 4
+		for first := 0; first < mod.ChannelCount; first += layout.storedChannels() {
+			for _, row := range pattern {
+				for _, note := range row[first : first+layout.storedChannels()] {
+					encodeNote(buf[offset:], note)
+					offset += 4
+				}
 			}
 		}
 		if _, err := w.Write(buf[:offset]); err != nil {

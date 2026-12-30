@@ -185,8 +185,9 @@ func (n Note) String() string {
 
 var noteNames = [12]string{"C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"}
 
-// Decode reads an S3M file. Sample data is oversampled by a ratio of 1 or 2 (0 means 1). On an
-// error the partly decoded module is returned with it.
+// Decode reads an S3M file. Sample data is oversampled by a ratio of 1 or 2 (0 means 1).
+// Instruments and patterns outside the file are empty, and those cut off by its end keep what is
+// there. On an error the partly decoded module may be returned with it.
 func Decode(r io.ReadSeeker, oversample int) (*Module, error) {
 	if oversample == 0 {
 		oversample = 1
@@ -289,34 +290,21 @@ func decode(b []byte, oversample int) (*Module, error) {
 
 	m.Instruments = make([]*Instrument, numInstruments)
 	for i := range m.Instruments {
-		inst, err := decodeInstrument(b, 16*int(le.Uint16(b[insPtrsAt+2*i:])), signed, oversample)
-		if inst != nil {
-			m.Instruments[i] = inst
-		}
-		if err != nil {
-			m.Instruments = m.Instruments[:i]
-			return m, fmt.Errorf("s3m: instrument %d: %w", i+1, err)
-		}
+		m.Instruments[i] = decodeInstrument(b, 16*int(le.Uint16(b[insPtrsAt+2*i:])), signed, oversample)
 	}
 
 	m.Patterns = make([][][]Note, numPatterns)
 	for i := range m.Patterns {
-		p, err := m.decodePattern(b, 16*int(le.Uint16(b[patPtrsAt+2*i:])))
-		if err != nil {
-			m.Patterns = m.Patterns[:i]
-			return m, fmt.Errorf("s3m: pattern %d: %w", i, err)
-		}
-		m.Patterns[i] = p
+		m.Patterns[i] = m.decodePattern(b, 16*int(le.Uint16(b[patPtrsAt+2*i:])))
 	}
 	return m, nil
 }
 
-func decodeInstrument(b []byte, offset int, signed bool, oversample int) (*Instrument, error) {
-	if offset == 0 {
-		return &Instrument{}, nil
-	}
-	if offset+instrumentSize > len(b) {
-		return nil, fmt.Errorf("header at %d is past the end of the file", offset)
+// decodeInstrument reads the instrument with its header at offset. An absent instrument, one past
+// the end of the file, and one of an unknown type are InstrumentEmpty.
+func decodeInstrument(b []byte, offset int, signed bool, oversample int) *Instrument {
+	if offset == 0 || offset+instrumentSize > len(b) {
+		return &Instrument{}
 	}
 	h := b[offset : offset+instrumentSize]
 	le := binary.LittleEndian
@@ -327,32 +315,19 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) (*Instr
 		Volume:   min(int(h[0x1c]), MaxVolume),
 		C2Spd:    int(le.Uint16(h[0x20:])),
 	}
-	tag := string(h[0x4c:0x50])
+	// Like ST3, go by the type and ignore the SCRS or SCRI tag at the end of the header.
 	switch {
-	case inst.Type == InstrumentEmpty:
-		return inst, nil
 	case inst.IsAdLib():
-		if tag != "SCRI" {
-			return nil, fmt.Errorf("AdLib instrument tag %q, want SCRI", tag)
-		}
 		copy(inst.AdLib[:], h[0x10:0x1c])
-		return inst, nil
+		return inst
 	case inst.Type != InstrumentSample:
-		return nil, fmt.Errorf("unknown instrument type %d", inst.Type)
-	case tag != "SCRS":
-		return nil, fmt.Errorf("sample instrument tag %q, want SCRS", tag)
+		inst.Type = InstrumentEmpty
+		return inst
 	}
 
 	flags := h[0x1f]
 	inst.Stereo = flags&sampleStereo != 0
 	inst.Bits16 = flags&sample16Bit != 0
-	length := int(le.Uint32(h[0x10:]))
-	if length > maxSampleFrames {
-		return nil, fmt.Errorf("sample length %d is over the limit of %d frames", length, maxSampleFrames)
-	}
-	loopStart := int(le.Uint32(h[0x14:]))
-	loopEnd := int(le.Uint32(h[0x18:]))
-
 	// The data pointer is a 24-bit paragraph number: the high byte, then a 16-bit word.
 	dataAt := 16 * (int(h[0x0d])<<16 | int(le.Uint16(h[0x0e:])))
 	bytesPerFrame := 1
@@ -362,17 +337,20 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) (*Instr
 	// Truncated sample data is common, so keep what is there. The left channel of a stereo
 	// sample comes first.
 	avail := 0
-	if dataAt < len(b) {
+	if dataAt > 0 && dataAt < len(b) {
 		avail = (len(b) - dataAt) / bytesPerFrame
 	}
-	length = min(length, avail)
+	length := int(min(le.Uint32(h[0x10:]), uint32(min(avail, maxSampleFrames))))
 	inst.Length = length
-	inst.Loop = flags&sampleLoop != 0 && loopStart < loopEnd && loopEnd <= length
+	// ST3 also limits the loop to the sample.
+	loopStart := int(min(le.Uint32(h[0x14:]), uint32(length)))
+	loopEnd := int(min(le.Uint32(h[0x18:]), uint32(length)))
+	inst.Loop = flags&sampleLoop != 0 && loopStart < loopEnd
 	if inst.Loop {
 		inst.LoopStart, inst.LoopEnd = loopStart, loopEnd
 	}
 	if length == 0 {
-		return inst, nil
+		return inst
 	}
 
 	data := b[dataAt : dataAt+length*bytesPerFrame]
@@ -396,27 +374,22 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) (*Instr
 		inst.LoopStart *= oversample
 		inst.LoopEnd *= oversample
 	}
-	return inst, nil
+	return inst
 }
 
-func (m *Module) decodePattern(b []byte, offset int) ([][]Note, error) {
+// decodePattern unpacks the pattern at offset. It is empty if absent or past the end of the file.
+func (m *Module) decodePattern(b []byte, offset int) [][]Note {
 	rows := make([][]Note, RowsPerPattern)
 	for i := range rows {
 		rows[i] = make([]Note, len(m.ChannelSettings))
 	}
-	if offset == 0 {
-		return rows, nil
-	}
-	if offset+2 > len(b) {
-		return nil, fmt.Errorf("data at %d is past the end of the file", offset)
+	if offset == 0 || offset+2 > len(b) {
+		return rows
 	}
 	length := int(binary.LittleEndian.Uint16(b[offset:]))
-	if offset+length > len(b) {
-		return nil, fmt.Errorf("packed length %d at %d is past the end of the file", length, offset)
-	}
 	// The packed length includes its own two bytes. If the data ends early, the rest of the
 	// pattern stays empty.
-	data := b[offset+2 : offset+max(length, 2)]
+	data := b[offset+2 : min(offset+max(length, 2), len(b))]
 	pos := 0
 	next := func() (int, bool) {
 		if pos >= len(data) {
@@ -475,7 +448,7 @@ func (m *Module) decodePattern(b []byte, offset int) ([][]Note, error) {
 			rows[row][ch] = n
 		}
 	}
-	return rows, nil
+	return rows
 }
 
 func cString(b []byte) string {

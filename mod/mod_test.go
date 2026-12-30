@@ -2,6 +2,8 @@ package mod
 
 import (
 	"bytes"
+	"errors"
+	"slices"
 	"testing"
 )
 
@@ -74,7 +76,6 @@ func TestDecodeModTruncated(t *testing.T) {
 		"type tag":      testTypeOff + 2,
 		"pattern table": testPatternTableOff + 10,
 		"pattern data":  testPatternsOff + testPatternSize/2,
-		"sample data":   len(data) - 1,
 	}
 	for name, n := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -187,16 +188,7 @@ func TestDecodeModClampsInstrument(t *testing.T) {
 func TestDecodeModSoundtrackerRepeatStart(t *testing.T) {
 	// 15-sample files store the repeat start in bytes and skip the data before it.
 	sample := []float32{0.5, -0.5, 0.25, 0, 0.125, -0.125, 0.375, -0.25}
-	m := testMod(4, nil, nil)
-	m.Instruments = []*Instrument{{Volume: 64, Length: len(sample), RepeatLength: 4, Sample: sample}}
-	for range 14 {
-		m.Instruments = append(m.Instruments, &Instrument{})
-	}
-	var buf bytes.Buffer
-	if err := EncodeMod(&buf, m); err != nil {
-		t.Fatal(err)
-	}
-	data := buf.Bytes()
+	data := encodeSoundtracker(t, Instrument{Volume: 64, Length: len(sample), RepeatLength: 4, Sample: sample})
 	data[testRepeatStartOff+1] = 4 // bytes
 	got, err := DecodeMod(bytes.NewReader(data), 1)
 	if err != nil {
@@ -214,5 +206,174 @@ func TestDecodeModSoundtrackerRepeatStart(t *testing.T) {
 		if i >= len(inst.Sample) || inst.Sample[i] != want[i] {
 			t.Fatalf("sample = %v, want %v", inst.Sample, want)
 		}
+	}
+}
+
+// encodeSoundtracker returns a 15-sample mod with one pattern and a sample in instrument 1.
+func encodeSoundtracker(t *testing.T, inst Instrument) []byte {
+	t.Helper()
+	m := testMod(4, nil, nil)
+	m.Instruments = []*Instrument{&inst}
+	for range 14 {
+		m.Instruments = append(m.Instruments, &Instrument{})
+	}
+	var buf bytes.Buffer
+	if err := EncodeMod(&buf, m); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestDecodeModPairedPatterns(t *testing.T) {
+	// StarTrekker stores channels 1 to 4 of a pattern, then channels 5 to 8.
+	for _, tag := range []string{"FLT8", "EXO8"} {
+		t.Run(tag, func(t *testing.T) {
+			// Four stored patterns, with their number in the first note's parameter.
+			data := encodeTestMod(t, 4, defaultTestInstrument())
+			copy(data[testTypeOff:], tag)
+			for i := range 4 {
+				data[testPatternsOff+i*testPatternSize+3] = byte(i + 1)
+				data[testPatternsOff+(i+1)*testPatternSize-1] = byte(i + 0x11)
+			}
+			// The song plays patterns 1 and 0. The highest number is even.
+			data[testHeaderSize] = 2
+			clear(data[testPatternTableOff : testPatternTableOff+128])
+			data[testPatternTableOff] = 2
+			m, err := DecodeMod(bytes.NewReader(data), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.ChannelCount != 8 || len(m.Patterns) != 2 || !slices.Equal(m.PatternTable, []int{1, 0}) {
+				t.Fatalf("%d channels, %d patterns, table %v", m.ChannelCount, len(m.Patterns), m.PatternTable)
+			}
+			for i, pattern := range m.Patterns {
+				for _, half := range []int{0, 1} {
+					if got, want := pattern[0][4*half].EffectData, 2*i+half+1; got != want {
+						t.Errorf("pattern %d half %d first note = %#x, want %#x", i, half, got, want)
+					}
+					if got, want := pattern[63][4*half+3].EffectData, 2*i+half+0x11; got != want {
+						t.Errorf("pattern %d half %d last note = %#x, want %#x", i, half, got, want)
+					}
+				}
+			}
+			checkTestSample(t, m)
+		})
+	}
+}
+
+func TestDecodeModTruncatedSample(t *testing.T) {
+	inst := Instrument{Volume: 64, Length: 16, RepeatStart: 4, RepeatLength: 8, Sample: make([]float32, 16)}
+	for i := range inst.Sample {
+		inst.Sample[i] = float32(i) / 128
+	}
+	data := encodeTestMod(t, 1, inst)
+	for _, tt := range []struct {
+		name                       string
+		missing                    int
+		length, loopStart, loopLen int
+	}{
+		{"after the loop", 2, 14, 4, 8},
+		{"odd size", 1, 14, 4, 8},
+		{"inside the loop", 6, 10, 4, 6},
+		{"before the loop", 12, 4, 0, 0},
+		{"no data", 16, 0, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, ratio := range []int{1, 2} {
+				m, err := DecodeMod(bytes.NewReader(data[:len(data)-tt.missing]), ratio)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := m.Instruments[0]
+				if got.Length != ratio*tt.length || got.RepeatStart != ratio*tt.loopStart ||
+					got.RepeatLength != ratio*tt.loopLen || len(got.Sample) != got.Length {
+					t.Errorf("ratio %d: length %d (%d points), loop (%d, %d), want %d, (%d, %d)", ratio, got.Length,
+						len(got.Sample), got.RepeatStart, got.RepeatLength, tt.length, tt.loopStart, tt.loopLen)
+				}
+				if ratio == 1 && !slices.Equal(got.Sample, inst.Sample[:tt.length]) {
+					t.Errorf("sample = %v", got.Sample)
+				}
+				if _, err := NewPlayer(m, 44100, nil); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDecodeModTruncatedSoundtracker(t *testing.T) {
+	sample := []float32{0.5, -0.5, 0.25, 0, 0.125, -0.125, 0.375, -0.25}
+	data := encodeSoundtracker(t, Instrument{Volume: 64, Length: len(sample), RepeatLength: 4, Sample: sample})
+	data[testRepeatStartOff+1] = 4 // bytes, which are dropped
+	for _, tt := range []struct{ missing, length int }{{2, 2}, {4, 0}, {6, 0}} {
+		m, err := DecodeMod(bytes.NewReader(data[:len(data)-tt.missing]), 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst := m.Instruments[0]
+		if inst.Length != tt.length || inst.RepeatLength != tt.length || !slices.Equal(inst.Sample, sample[4:4+tt.length]) {
+			t.Errorf("missing %d: length %d, loop length %d, sample %v", tt.missing, inst.Length, inst.RepeatLength, inst.Sample)
+		}
+	}
+}
+
+func TestDecodeModTags(t *testing.T) {
+	for tag, channels := range map[string]int{
+		"M.K.": 4, "M!K!": 4, "M&K!": 4, "FEST": 4, "N.T.": 4, "NSMS": 4, "LARD": 4, "PATT": 4,
+		"FLT4": 4, "EXO4": 4, "OKTA": 8, "OCTA": 8, "CD61": 6, "CD81": 8, "WARD": 8,
+		"TDZ1": 1, "TDZ4": 4, "FA04": 4, "FA06": 6, "FA08": 8,
+		"6CHN": 6, "28CH": 28, "12CN": 12,
+	} {
+		t.Run(tag, func(t *testing.T) {
+			data := make([]byte, testPatternsOff)
+			data[testHeaderSize] = 1
+			copy(data[testTypeOff:], tag)
+			if tag[:2] == "FA" {
+				data = append(data, 0, 0x40, 0, 0)
+			}
+			pattern := make([]byte, 64*4*channels)
+			pattern[3] = 0x42
+			data = append(data, pattern...)
+			m, err := DecodeMod(bytes.NewReader(data), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.ChannelCount != channels || len(m.Instruments) != 31 {
+				t.Errorf("%d channels, %d instruments, want %d, 31", m.ChannelCount, len(m.Instruments), channels)
+			}
+			if got := m.Patterns[0][0][0].EffectData; got != 0x42 {
+				t.Errorf("first note parameter = %#x, want 0x42", got)
+			}
+			if got, want := m.Format(), "MOD "+tag; got != want {
+				t.Errorf("Format() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestDecodeModNotAModule(t *testing.T) {
+	const songLength = 20 + 15*30
+	valid := encodeSoundtracker(t, defaultTestInstrument())
+	if _, err := DecodeMod(bytes.NewReader(valid), 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		modify func(b []byte) []byte
+	}{
+		{"too short", func(b []byte) []byte { return b[:1000] }},
+		{"volume", func(b []byte) []byte { b[testVolumeOff+14*30] = 65; return b }},
+		{"no positions", func(b []byte) []byte { b[songLength] = 0; return b }},
+		{"too many positions", func(b []byte) []byte { b[songLength] = 129; return b }},
+		{"pattern number", func(b []byte) []byte { b[songLength+2+127] = 0x80; return b }},
+		{"zeros", func(b []byte) []byte { clear(b); return b }},
+		{"text", func([]byte) []byte { return bytes.Repeat([]byte("The quick brown fox. "), 200) }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := DecodeMod(bytes.NewReader(tt.modify(bytes.Clone(valid))), 1)
+			if !errors.Is(err, ErrInvalidFormat) {
+				t.Errorf("error %v, want ErrInvalidFormat", err)
+			}
+		})
 	}
 }

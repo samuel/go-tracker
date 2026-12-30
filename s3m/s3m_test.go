@@ -240,7 +240,9 @@ func TestLoopPoints(t *testing.T) {
 	}{
 		{"valid", sampleLoop, 2, 8, true, 2, 8},
 		{"flag off", 0, 2, 8, false, 0, 0},
-		{"end past length", sampleLoop, 2, 11, false, 0, 0},
+		{"end past length", sampleLoop, 2, 11, true, 2, 10},
+		{"huge end", sampleLoop, 2, 0xffffffff, true, 2, 10},
+		{"start past length", sampleLoop, 10, 12, false, 0, 0},
 		{"start not before end", sampleLoop, 8, 8, false, 0, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -263,8 +265,12 @@ func TestTruncatedSample(t *testing.T) {
 	}
 	b := f.encode()
 	m := decodeBytes(t, b[:len(b)-4], 1)
-	if inst := m.Instruments[0]; inst.Length != 6 || len(inst.Sample) != 6 || inst.Loop {
-		t.Errorf("length %d samples %d loop %v, want 6, 6, false", inst.Length, len(inst.Sample), inst.Loop)
+	if inst := m.Instruments[0]; inst.Length != 6 || len(inst.Sample) != 6 || !inst.Loop || inst.LoopEnd != 6 {
+		t.Errorf("length %d samples %d loop %v end %d, want 6, 6, true, 6", inst.Length, len(inst.Sample),
+			inst.Loop, inst.LoopEnd)
+	}
+	if inst := decodeBytes(t, b[:len(b)-8], 1).Instruments[0]; inst.Length != 2 || inst.Loop {
+		t.Errorf("length %d loop %v, want 2, false", inst.Length, inst.Loop)
 	}
 	// A data pointer past the end of the file leaves the sample empty.
 	binary.LittleEndian.PutUint16(b[len(b)-10-instrumentSize+0x0e:], 0xffff)
@@ -297,7 +303,6 @@ func TestShortPattern(t *testing.T) {
 }
 
 func TestMalformed(t *testing.T) {
-	scri := "SCRI"
 	for _, tt := range []struct {
 		name   string
 		modify func(*testFile)
@@ -314,26 +319,6 @@ func TestMalformed(t *testing.T) {
 		{name: "order list past the end", modify: func(f *testFile) { f.numOrders = 200 }},
 		{name: "pan table past the end", modify: func(f *testFile) { f.panMark = panTableMarker },
 			bytes: func(b []byte) []byte { return b[:headerSize+10] }},
-		{name: "instrument past the end", bytes: func(b []byte) []byte {
-			binary.LittleEndian.PutUint16(b[headerSize:], 0x1000)
-			return b
-		}},
-		{name: "sample without SCRS", modify: func(f *testFile) { f.instruments[0].tag = new(string) }},
-		{name: "sample tagged SCRI", modify: func(f *testFile) { f.instruments[0].tag = &scri }},
-		{name: "AdLib without SCRI", modify: func(f *testFile) {
-			f.instruments[0].typ = InstrumentAdLibMelody
-			f.instruments[0].tag = new(string)
-		}},
-		{name: "unknown instrument type", modify: func(f *testFile) { f.instruments[0].typ = 8 }},
-		{name: "sample too long", modify: func(f *testFile) { f.instruments[0].length = maxSampleFrames + 1 }},
-		{name: "pattern past the end", bytes: func(b []byte) []byte {
-			binary.LittleEndian.PutUint16(b[headerSize+2:], 0x1000)
-			return b
-		}},
-		{name: "packed length past the end", bytes: func(b []byte) []byte {
-			binary.LittleEndian.PutUint16(b[len(b)-6:], 100)
-			return b
-		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newTestFile()
@@ -357,16 +342,96 @@ func TestMalformed(t *testing.T) {
 	}
 }
 
-func TestPartialModule(t *testing.T) {
-	f := newTestFile()
-	f.orders = []byte{0}
-	f.instruments = []*testInstrument{{typ: InstrumentSample, name: "ok"}, {typ: 9}}
-	m, err := Decode(bytes.NewReader(f.encode()), 1)
-	if err == nil {
-		t.Fatal("no error")
+func TestDamagedInstrument(t *testing.T) {
+	scri := "SCRI"
+	le := binary.LittleEndian
+	for _, tt := range []struct {
+		name     string
+		modify   func(*testFile)
+		bytes    func([]byte)
+		wantType int
+		wantName string
+		wantLen  int
+	}{
+		{name: "header past the end", bytes: func(b []byte) { le.PutUint16(b[headerSize+1:], 0x1000) }},
+		{name: "unknown type", modify: func(f *testFile) { f.instruments[0].typ = 8 }, wantName: "bad"},
+		// ST3 goes by the type and doesn't check the tags.
+		{name: "sample without a tag", modify: func(f *testFile) { f.instruments[0].tag = new(string) },
+			wantType: InstrumentSample, wantName: "bad", wantLen: 4},
+		{name: "sample tagged SCRI", modify: func(f *testFile) { f.instruments[0].tag = &scri },
+			wantType: InstrumentSample, wantName: "bad", wantLen: 4},
+		{name: "AdLib without a tag", modify: func(f *testFile) {
+			f.instruments[0].typ = InstrumentAdLibMelody
+			f.instruments[0].tag = new(string)
+		}, wantType: InstrumentAdLibMelody, wantName: "bad"},
+		{name: "no data pointer", modify: func(f *testFile) { f.instruments[0].data = nil },
+			wantType: InstrumentSample, wantName: "bad"},
+		{name: "huge length", modify: func(f *testFile) { f.instruments[0].length = 0xffffffff },
+			wantType: InstrumentSample, wantName: "bad", wantLen: 20},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTestFile()
+			f.orders = []byte{0}
+			// The second sample starts 16 bytes after the first.
+			f.instruments = []*testInstrument{
+				{typ: InstrumentSample, name: "bad", length: 4, data: make([]byte, 4)},
+				{typ: InstrumentSample, name: "good", length: 4, data: make([]byte, 4)},
+			}
+			f.patterns = [][]byte{{0x80, 1, 2, 0}}
+			if tt.modify != nil {
+				tt.modify(f)
+			}
+			b := f.encode()
+			if tt.bytes != nil {
+				tt.bytes(b)
+			}
+			m := decodeBytes(t, b, 1)
+			if inst := m.Instruments[0]; inst.Type != tt.wantType || inst.Name != tt.wantName || len(inst.Sample) != tt.wantLen {
+				t.Errorf("instrument type %d name %q samples %d, want %d, %q, %d", inst.Type, inst.Name,
+					len(inst.Sample), tt.wantType, tt.wantName, tt.wantLen)
+			}
+			if inst := m.Instruments[1]; inst.Name != "good" || len(inst.Sample) != 4 {
+				t.Errorf("next instrument %q has %d samples", inst.Name, len(inst.Sample))
+			}
+			if got := m.Patterns[0][0][0]; got != (Note{Command: 1, Info: 2}) {
+				t.Errorf("note = %+v", got)
+			}
+			if _, err := NewPlayer(m, 44100, nil); err != nil {
+				t.Error(err)
+			}
+		})
 	}
-	if m == nil || len(m.Orders) != 1 || len(m.Instruments) != 1 || m.Instruments[0].Name != "ok" {
-		t.Errorf("partial module = %+v", m)
+}
+
+func TestDamagedPattern(t *testing.T) {
+	want := Note{Command: 1, Info: 2}
+	for _, tt := range []struct {
+		name  string
+		bytes func(b []byte) []byte
+		want  Note
+	}{
+		{"offset past the end", func(b []byte) []byte {
+			binary.LittleEndian.PutUint16(b[headerSize:], 0x1000)
+			return b
+		}, Note{}},
+		{"packed length past the end", func(b []byte) []byte {
+			binary.LittleEndian.PutUint16(b[len(b)-6:], 100)
+			return b
+		}, want},
+		{"cut off", func(b []byte) []byte { return b[:len(b)-1] }, want},
+		{"cut in the length", func(b []byte) []byte { return b[:len(b)-5] }, Note{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newTestFile()
+			f.patterns = [][]byte{{0x80, 1, 2, 0}}
+			m := decodeBytes(t, tt.bytes(f.encode()), 1)
+			if len(m.Patterns) != 1 || len(m.Patterns[0]) != RowsPerPattern {
+				t.Fatalf("patterns = %v", m.Patterns)
+			}
+			if got := m.Patterns[0][0][0]; got != tt.want {
+				t.Errorf("note = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 

@@ -71,3 +71,17 @@ func TestLoadS3M(t *testing.T) {
 		t.Errorf("Process error %v, want mixer.ErrEndOfSong", err)
 	}
 }
+
+func TestLoadUnsupported(t *testing.T) {
+	for _, signature := range []string{"Extended Module: ", "IMPM"} {
+		b := make([]byte, 4096)
+		copy(b, signature)
+		m, err := Load(bytes.NewReader(b), 1)
+		if !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("%q: error %v, want ErrUnsupportedFormat", signature, err)
+		}
+		if m != nil {
+			t.Errorf("%q: module %v returned with the error", signature, m)
+		}
+	}
+}

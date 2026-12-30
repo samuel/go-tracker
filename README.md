@@ -43,7 +43,7 @@ go run ./cmd/mod-info ~/music
 ## Packages
 
 - `gomod` (root) — `Load` detects the format and returns a `Module`, whose `NewPlayer` returns
-  a `Player`.
+  a `Player`. XM and IT files return `ErrUnsupportedFormat`.
 - `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
   panning, and soft clipping.
 - `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine.
