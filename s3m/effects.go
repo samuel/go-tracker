@@ -95,8 +95,10 @@ func (p *Player) commandTick0(ch *channel) {
 		}
 	case cmdBreak:
 		hi, lo := ch.info>>4, ch.info&0x0F
-		if hi <= 9 && lo <= 9 {
-			p.startRow = int(hi*10 + lo)
+		row := int(hi)*10 + int(lo)
+		// ST3 reads past the pattern data for rows above 63. Like OpenMPT, ignore them.
+		if hi <= 9 && lo <= 9 && row < RowsPerPattern {
+			p.startRow = row
 			p.breakPattern = 1
 		}
 	case cmdVolSlide:

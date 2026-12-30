@@ -93,6 +93,7 @@ type Player struct {
 
 	amigaFilter amigaFilter
 	loops       *mixer.LoopDetector
+	loopState   []byte // buffer for songLooped
 	ended       bool
 }
 
@@ -272,6 +273,23 @@ func (player *Player) endOfSong() error {
 	return mixer.ErrEndOfSong
 }
 
+// songLooped records the row about to play and reports whether the song repeats from here.
+// Rows replayed by an active pattern loop (E6x) aren't a song loop, even when the loop body jumps
+// to other positions. A jump out of a pattern loop leaves its count set, so while a loop is
+// active the song repeats once the row and all loop counts are the same as before.
+func (player *Player) songLooped() bool {
+	visited := player.loops.Visit(player.position, player.row)
+	if !player.inPatternLoop() {
+		return visited
+	}
+	state := append(player.loopState[:0], byte(player.position), byte(player.row))
+	for _, ch := range player.channels {
+		state = append(state, byte(ch.loopRow), byte(ch.loopCount))
+	}
+	player.loopState = state
+	return player.loops.VisitState(state)
+}
+
 // inPatternLoop reports whether any channel is repeating a pattern loop.
 func (player *Player) inPatternLoop() bool {
 	for _, ch := range player.channels {
@@ -282,7 +300,11 @@ func (player *Player) inPatternLoop() bool {
 	return false
 }
 
+// SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (player *Player) SetLogger(fn mixer.LoggerFunc) {
+	if fn == nil {
+		fn = func(string, ...any) {}
+	}
 	player.logf = fn
 }
 
@@ -345,9 +367,7 @@ func (player *Player) rowTick() error {
 		if player.position >= len(player.mod.PatternTable) {
 			return player.endOfSong()
 		}
-		// Rows replayed by an active pattern loop (E6x) aren't a song loop, even when the
-		// loop body jumps to other positions.
-		if player.loops.Visit(player.position, player.row) && !player.opts.Loop && !player.inPatternLoop() {
+		if !player.opts.Loop && player.songLooped() {
 			return player.endOfSong()
 		}
 		player.playPosition = player.position

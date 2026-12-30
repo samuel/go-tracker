@@ -234,6 +234,12 @@ func TestFlow(t *testing.T) {
 			want:   rowRange(0, 0, 63),
 		},
 		{
+			name:   "Cxx past row 63 is ignored",
+			orders: []int{0, 1},
+			rows:   map[[2]int][]Note{{0, 1}: {cmd('C', 0x64)}, {0, 2}: {cmd('C', 0x99)}, {0, 3}: {cmd('C', 0x63)}},
+			want:   slices.Concat(rowRange(0, 0, 3), rowRange(1, 63, 63)),
+		},
+		{
 			name:   "B and C on one row",
 			orders: []int{0, 1, 1},
 			rows:   map[[2]int][]Note{{0, 0}: {cmd('B', 2), cmd('C', 0x05)}},
@@ -302,6 +308,12 @@ func TestFlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNilLogger(t *testing.T) {
+	p := newTestPlayer(t, testModule(1, nil, [][]Note{}), nil)
+	p.SetLogger(nil)
+	tickN(t, p, 1)
 }
 
 func TestLoopOption(t *testing.T) {

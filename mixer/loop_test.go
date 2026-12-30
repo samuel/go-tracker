@@ -23,9 +23,18 @@ func TestLoopDetector(t *testing.T) {
 			t.Errorf("Visit(%d, %d) = %v, want %v", tt.order, tt.row, got, tt.want)
 		}
 	}
+	if d.VisitState([]byte{1, 2}) || d.VisitState([]byte{1, 3}) {
+		t.Error("new state reported as recorded")
+	}
+	if !d.VisitState([]byte{1, 2}) {
+		t.Error("recorded state not reported")
+	}
 	d.Reset()
 	if d.Visit(0, 5) {
 		t.Error("row still visited after Reset")
+	}
+	if d.VisitState([]byte{1, 2}) {
+		t.Error("state still recorded after Reset")
 	}
 }
 

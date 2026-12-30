@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/samuel/gomod/mixer"
@@ -483,5 +484,57 @@ func TestSongLoopAfterPatternLoop(t *testing.T) {
 	}
 	if _, err := tickRows(p, 100); !errors.Is(err, mixer.ErrEndOfSong) {
 		t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
+	}
+}
+
+func TestSongLoopAfterLeavingPatternLoop(t *testing.T) {
+	loop := Note{EffectCmd: fxExtendedEffects, EffectData: 0x62}
+	jump := func(pos int) Note { return Note{EffectCmd: fxPositionJump, EffectData: pos} }
+	for _, tt := range []struct {
+		name     string
+		patterns [][][]Note
+		want     [][2]int
+	}{
+		{
+			// The unfinished loop's row is never played again.
+			name: "loop row not in the song loop",
+			patterns: [][][]Note{
+				{{loop, {EffectCmd: fxPatternBreak}}},
+				{{}, {jump(1)}},
+			},
+			want: [][2]int{{0, 0}, {1, 0}, {1, 1}},
+		},
+		{
+			// Each pass counts the unfinished loop down until it ends.
+			name: "loop row in the song loop",
+			patterns: [][][]Note{
+				{{loop, {EffectCmd: fxPatternBreak}}},
+				{{jump(0)}},
+			},
+			want: [][2]int{{0, 0}, {1, 0}, {0, 0}, {1, 0}, {0, 0}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := testMod(2, []*Instrument{testInstrument()}, tt.patterns...)
+			p := newTestPlayer(t, m, nil)
+			if err := p.SetSpeed(1); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := tickRows(p, 100)
+			if !errors.Is(err, mixer.ErrEndOfSong) {
+				t.Fatalf("err = %v, want mixer.ErrEndOfSong", err)
+			}
+			if !slices.Equal(rows, tt.want) {
+				t.Errorf("rows = %v, want %v", rows, tt.want)
+			}
+		})
+	}
+}
+
+func TestNilLogger(t *testing.T) {
+	p := newTestPlayer(t, testMod(1, nil, nil), nil)
+	p.SetLogger(nil)
+	if err := p.Tick(); err != nil {
+		t.Fatal(err)
 	}
 }

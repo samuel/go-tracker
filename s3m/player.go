@@ -336,7 +336,11 @@ func (p *Player) Seek(ord, row int) error {
 	return p.start(ord, row)
 }
 
+// SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (p *Player) SetLogger(fn mixer.LoggerFunc) {
+	if fn == nil {
+		fn = func(string, ...any) {}
+	}
 	p.logf = fn
 }
 

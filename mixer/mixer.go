@@ -37,6 +37,7 @@ type Player interface {
 	Process(out [][]float32) (int, error)
 	// Seek moves playback to row of the order list entry order.
 	Seek(order, row int) error
+	// SetLogger sets the function that logs rows as they play. Nil turns logging off.
 	SetLogger(fn LoggerFunc)
 }
 
