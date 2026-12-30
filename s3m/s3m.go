@@ -118,14 +118,17 @@ type Instrument struct {
 	Loop      bool
 	LoopStart int
 	LoopEnd   int
-	// Stereo and Bits16 describe the stored data. Only the left channel of a stereo sample
-	// is kept.
+	// Stereo and Bits16 describe the stored data.
 	Stereo bool
 	Bits16 bool
 	Sample []float32
 	// LoopSample holds the points that play while looping, at the same positions as in Sample. Nil
 	// means that they come from Sample.
 	LoopSample []float32
+	// RightSample and RightLoopSample are the right side of a stereo sample, with the same lengths.
+	// Sample and LoopSample are the left side.
+	RightSample     []float32
+	RightLoopSample []float32
 	// AdLib holds the 12 OPL register bytes of an AdLib instrument.
 	AdLib [12]byte
 }
@@ -338,8 +341,8 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) *Instru
 	if inst.Bits16 {
 		bytesPerFrame = 2
 	}
-	// Truncated sample data is common, so keep what is there. The left channel of a stereo
-	// sample comes first.
+	// Truncated sample data is common, so keep what is there. The left side of a stereo sample
+	// comes first.
 	avail := 0
 	if dataAt > 0 && dataAt < len(b) {
 		avail = (len(b) - dataAt) / bytesPerFrame
@@ -357,33 +360,60 @@ func decodeInstrument(b []byte, offset int, signed bool, oversample int) *Instru
 		return inst
 	}
 
-	data := b[dataAt : dataAt+length*bytesPerFrame]
-	inst.Sample = make([]float32, length)
+	inst.Sample = decodeSample(b[dataAt:], length, inst.Bits16, signed)
+	if inst.Stereo {
+		// The right side follows at the length in the header. If it is cut off, the rest is silent.
+		if rightAt := uint64(dataAt) + uint64(le.Uint32(h[0x10:]))*uint64(bytesPerFrame); rightAt < uint64(len(b)) {
+			inst.RightSample = decodeSample(b[rightAt:], length, inst.Bits16, signed)
+		}
+	}
+	inst.oversample(oversample)
+	return inst
+}
+
+// decodeSample decodes length points from the start of data. Points past the end are silent.
+func decodeSample(data []byte, length int, bits16, signed bool) []float32 {
+	sample := make([]float32, length)
+	bytesPerPoint := 1
+	if bits16 {
+		bytesPerPoint = 2
+	}
+	n := min(length, len(data)/bytesPerPoint)
+	data = data[:n*bytesPerPoint]
 	switch {
-	case inst.Bits16 && signed:
-		pcm.Decode(inst.Sample, data, pcm.I16LE)
-	case inst.Bits16:
+	case bits16 && signed:
+		pcm.Decode(sample[:n], data, pcm.I16LE)
+	case bits16:
 		// pcm has no unsigned 16-bit format.
-		for i := range inst.Sample {
-			inst.Sample[i] = float32(int(binary.LittleEndian.Uint16(data[i*2:]))-32768) / 32768
+		for i := range n {
+			sample[i] = float32(int(binary.LittleEndian.Uint16(data[i*2:]))-32768) / 32768
 		}
 	case signed:
-		pcm.Decode(inst.Sample, data, pcm.I8)
+		pcm.Decode(sample[:n], data, pcm.I8)
 	default:
-		pcm.Decode(inst.Sample, data, pcm.U8)
+		pcm.Decode(sample[:n], data, pcm.U8)
 	}
-	if oversample > 1 {
+	return sample
+}
+
+// oversample raises the rate of the sample data by ratio.
+func (inst *Instrument) oversample(ratio int) {
+	if ratio <= 1 {
+		return
+	}
+	side := func(sample []float32) (first, loop []float32) {
 		if inst.Loop {
-			inst.Sample, inst.LoopSample = mixer.OversampleLoop(inst.Sample, oversample, inst.LoopEnd,
-				inst.LoopStart, inst.LoopEnd)
-		} else {
-			inst.Sample = mixer.Oversample(inst.Sample, oversample)
+			return mixer.OversampleLoop(sample, ratio, inst.LoopEnd, inst.LoopStart, inst.LoopEnd)
 		}
-		inst.Length *= oversample
-		inst.LoopStart *= oversample
-		inst.LoopEnd *= oversample
+		return mixer.Oversample(sample, ratio), nil
 	}
-	return inst
+	inst.Sample, inst.LoopSample = side(inst.Sample)
+	if inst.RightSample != nil {
+		inst.RightSample, inst.RightLoopSample = side(inst.RightSample)
+	}
+	inst.Length *= ratio
+	inst.LoopStart *= ratio
+	inst.LoopEnd *= ratio
 }
 
 // decodePattern unpacks the pattern at offset. It is empty if absent or past the end of the file.

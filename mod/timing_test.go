@@ -151,7 +151,8 @@ func TestPanCommandsScaled(t *testing.T) {
 		m := testMod(2, nil, [][]Note{{{}, tt.note}})
 		p := newTestPlayer(t, m, &mixer.PlayerOptions{DefaultPan: &tt.sep})
 		tickN(t, p, 1)
-		if got := p.channels[1].voice.Pan(); got != tt.want {
+		left, right := p.channels[1].voice.Gains()
+		if got := right - left; got != tt.want {
 			t.Errorf("%v at separation %d: pan %v, want %v", tt.note, tt.sep, got, tt.want)
 		}
 	}

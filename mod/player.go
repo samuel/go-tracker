@@ -189,7 +189,7 @@ func (player *Player) start(position, row int) {
 func (player *Player) syncVoices() {
 	for _, ch := range player.channels {
 		ch.voice.SetVolume(float32(ch.outVolume) / 64)
-		ch.voice.SetPan(float32(ch.panning*player.separation) / (panningRange * panningRange))
+		ch.voice.SetGains(mixer.LinearPan(float32(ch.panning*player.separation) / (panningRange * panningRange)))
 	}
 }
 

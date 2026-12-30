@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/samuel/gomod/internal/rendertest"
 	"github.com/samuel/gomod/mixer"
@@ -58,7 +59,12 @@ func FuzzPlayer(f *testing.F) {
 		}
 
 		// A low rate has few samples in each tick.
-		p, err := NewPlayer(m, 500, &mixer.PlayerOptions{Interpolation: mixer.Hermite})
+		opts := &mixer.PlayerOptions{Interpolation: mixer.Hermite}
+		if len(data)%2 != 0 {
+			ramp := 5 * time.Millisecond
+			opts.VolumeRamp = &ramp
+		}
+		p, err := NewPlayer(m, 500, opts)
 		if err != nil {
 			t.Fatal(err)
 		}

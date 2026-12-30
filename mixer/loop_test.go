@@ -41,18 +41,18 @@ func TestLoopDetector(t *testing.T) {
 func TestVoiceLoopChange(t *testing.T) {
 	a, b := make([]float32, 100), make([]float32, 100)
 	var v Voice
-	v.Trigger(a, 0, 10)
-	v.SetLoop(a, 20, 120) // clamped to the sample
-	if s, start, end := v.Loop(); &s[0] != &a[0] || start != 20 || end != 100 {
+	v.Trigger(Sample{Left: a}, 0, 10)
+	v.SetLoop(Sample{Left: a}, 20, 120) // clamped to the sample
+	if s, start, end := v.Loop(); &s.Left[0] != &a[0] || start != 20 || end != 100 {
 		t.Fatalf("loop = %d..%d, want 20..100", start, end)
 	}
-	v.SetLoop(a, 50, 50)
-	if s, _, _ := v.Loop(); s != nil {
+	v.SetLoop(Sample{Left: a}, 50, 50)
+	if s, _, _ := v.Loop(); s.Left != nil {
 		t.Fatal("empty loop kept")
 	}
 
 	// A playing loop that changes finishes its pass before the new loop starts.
-	v.SetLoop(a, 0, 100)
+	v.SetLoop(Sample{Left: a}, 0, 100)
 	v.SetDelta(4)
 	for v.Pos() < 99 && !v.Looping() {
 		v.advance()
@@ -61,14 +61,14 @@ func TestVoiceLoopChange(t *testing.T) {
 	if !v.Looping() {
 		t.Fatal("loop not playing")
 	}
-	v.SetLoop(b, 0, 100)
+	v.SetLoop(Sample{Left: b}, 0, 100)
 	if v.Looping() {
 		t.Error("still looping after the loop changed")
 	}
 	for range 30 {
 		v.advance()
 	}
-	if &v.Sample()[0] != &b[0] {
+	if &v.Sample().Left[0] != &b[0] {
 		t.Error("new loop not playing after the old pass")
 	}
 }
@@ -80,7 +80,7 @@ func TestVoicePlayLoop(t *testing.T) {
 	if v.Playing() {
 		t.Fatal("playing without a loop")
 	}
-	v.SetLoop(s, 2, 8)
+	v.SetLoop(Sample{Left: s}, 2, 8)
 	v.PlayLoop()
 	if !v.Playing() || !v.Looping() || v.Pos() != 2 || v.End() != 8 {
 		t.Errorf("playing %v looping %v pos %v end %v", v.Playing(), v.Looping(), v.Pos(), v.End())

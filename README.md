@@ -34,6 +34,7 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-model` | `none` | Amiga output filters for MOD files: `none`, `a500` (4.4 kHz low-pass), or `a1200`. E00 in a song turns on the Amiga's "LED" low-pass filter with any of them |
 | `-loop` | | Repeat the song until interrupted. Can't be used with `-o` |
 | `-o` | | Write a WAV file instead of playing. If interrupted, the file keeps the audio up to that point |
+| `-ramp` | | Volume ramp that prevents clicks, up to `10ms`, such as `5ms`. It softens sharp attacks, so it is off by default for MOD and S3M |
 | `-rate` | 44100 | With `-o`, the sample rate of the WAV file, from 8000 to 192000 |
 | `-normalize` | | With `-o`, scale the output so that its peak is at full scale, instead of clipping loud parts |
 | `-v` | | Log rows as they play |

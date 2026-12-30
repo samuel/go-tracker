@@ -25,6 +25,7 @@ var (
 	flagOutPath       = flag.String("o", "", "Write to a wav file instead of playing through sound device")
 	flagOversample    = flag.Int("oversample", 1, "Oversampling ratio for samples, 1 or 2")
 	flagPan           = flag.Int("pan", 128, "Stereo separation from 0 (mono) to 256: hard left and right for MOD, the file's panning for S3M. S3M uses the file's panning when unset")
+	flagRamp          = flag.Duration("ramp", 0, "Volume ramp to prevent clicks, up to 10ms, such as 5ms. It softens sharp attacks. Uses the format's default when unset")
 	flagRate          = flag.Int("rate", outputSampleRate, "Sample rate of the wav file, from 8000 to 192000. Needs -o")
 	flagStart         = flag.Int("start", 0, "Song position at which to start playback")
 	flagTiming        = flag.String("timing", "auto", "MOD timing: auto, cia (ProTracker), or vblank (NoiseTracker: F20 and above set the speed, not the tempo)")
@@ -83,6 +84,9 @@ func run() error {
 	if *flagRate < minRate || *flagRate > maxRate {
 		return fmt.Errorf("-rate must be from %d to %d, got %d", minRate, maxRate, *flagRate)
 	}
+	if *flagRamp < 0 || *flagRamp > mixer.MaxVolumeRamp {
+		return fmt.Errorf("-ramp must be from 0 to %v, got %v", mixer.MaxVolumeRamp, *flagRamp)
+	}
 	if *flagOversample != 1 && *flagOversample != 2 {
 		return fmt.Errorf("-oversample must be 1 or 2, got %d", *flagOversample)
 	}
@@ -126,8 +130,11 @@ func run() error {
 		Loop:          *flagLoop,
 	}
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "pan" {
+		switch f.Name {
+		case "pan":
 			opts.DefaultPan = flagPan
+		case "ramp":
+			opts.VolumeRamp = flagRamp
 		}
 	})
 	gain := float32(1)

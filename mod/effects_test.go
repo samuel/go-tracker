@@ -414,13 +414,13 @@ func TestInstrumentSwap(t *testing.T) {
 	if ch.volume != 32 {
 		t.Errorf("volume = %d, want 32", ch.volume)
 	}
-	if !slices.Equal(ch.voice.Sample(), first.Sample) {
+	if !slices.Equal(ch.voice.Sample().Left, first.Sample) {
 		t.Fatal("sample switched before the loop ended")
 	}
 	ch.voice.SetPos(99.9)
 	advanceVoices(t, p)
-	if !slices.Equal(ch.voice.Sample(), second.Sample) || ch.voice.Pos() < 50 || ch.voice.End() != 200 {
-		t.Errorf("after the loop: sample len %d, pos %v, end %v; want the second sample's loop", len(ch.voice.Sample()), ch.voice.Pos(), ch.voice.End())
+	if !slices.Equal(ch.voice.Sample().Left, second.Sample) || ch.voice.Pos() < 50 || ch.voice.End() != 200 {
+		t.Errorf("after the loop: sample len %d, pos %v, end %v; want the second sample's loop", len(ch.voice.Sample().Left), ch.voice.Pos(), ch.voice.End())
 	}
 }
 

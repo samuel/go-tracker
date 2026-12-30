@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 )
 
 var ErrEndOfSong = errors.New("mixer: end of song")
@@ -28,7 +29,14 @@ type PlayerOptions struct {
 	Timing Timing
 	// AmigaModel selects the Amiga output filters to apply to MOD files. Other formats ignore it.
 	AmigaModel AmigaModel
+	// VolumeRamp is how long volume and panning changes take, up to MaxVolumeRamp. Notes also fade
+	// in, and fade out when cut off, which prevents clicks but softens sharp attacks. Nil uses the
+	// format's default, which is 0 (off) for MOD and S3M.
+	VolumeRamp *time.Duration
 }
+
+// MaxVolumeRamp is close to the shortest tick, so that a ramp ends before the next one starts.
+const MaxVolumeRamp = 10 * time.Millisecond
 
 // AmigaModel is a set of Amiga output filters. With any model, MOD files can turn on the Amiga's
 // "LED" low-pass filter with the E00 command.
@@ -97,6 +105,8 @@ type StereoFilter interface {
 // Mixer renders voices to stereo output, calling a sequencer once per tick.
 type Mixer struct {
 	voices            []*Voice
+	active            []*Voice // voices to mix until the next tick
+	stereoWidth       float32
 	outputRate        int
 	interpolation     Interpolation
 	noGainLimit       bool
@@ -107,7 +117,9 @@ type Mixer struct {
 	tickFraction      float64 // part of a sample carried over to the next tick
 }
 
-// NewMixer returns a mixer with the given number of voices and tempo.
+// NewMixer returns a mixer with the given number of voices and tempo. Formats can use more voices than
+// channels, since idle voices cost nothing. A nil VolumeRamp option means no ramping, so formats with
+// another default have to set it.
 func NewMixer(outputRate, voices int, bpm float64, opts *PlayerOptions) (*Mixer, error) {
 	if outputRate <= 0 {
 		return nil, fmt.Errorf("mixer: invalid output sample rate %d", outputRate)
@@ -115,13 +127,20 @@ func NewMixer(outputRate, voices int, bpm float64, opts *PlayerOptions) (*Mixer,
 	if voices < 1 {
 		return nil, fmt.Errorf("mixer: invalid voice count %d", voices)
 	}
-	m := &Mixer{outputRate: outputRate, gain: 1}
+	m := &Mixer{outputRate: outputRate, gain: 1, stereoWidth: 1}
+	ramp := 0
 	if opts != nil {
 		m.interpolation = opts.Interpolation
 		m.noGainLimit = opts.NoGainLimit
+		if d := opts.VolumeRamp; d != nil {
+			if *d < 0 || *d > MaxVolumeRamp {
+				return nil, fmt.Errorf("mixer: volume ramp %v is not from 0 to %v", *d, MaxVolumeRamp)
+			}
+			ramp = int(math.Ceil(d.Seconds() * float64(outputRate)))
+		}
 	}
 	for range voices {
-		m.voices = append(m.voices, &Voice{})
+		m.voices = append(m.voices, newVoice(ramp))
 	}
 	if err := m.SetBPM(bpm); err != nil {
 		return nil, err
@@ -152,6 +171,12 @@ func (m *Mixer) SetGain(gain float32) {
 	m.gain = gain
 }
 
+// SetStereoWidth sets how far apart the sides of stereo samples are, from 0 (mono) to 1 (as stored,
+// the default).
+func (m *Mixer) SetStereoWidth(width float32) {
+	m.stereoWidth = width
+}
+
 // SetPostFilter sets a filter applied to the mix before the gain. Nil removes it.
 func (m *Mixer) SetPostFilter(f StereoFilter) {
 	m.post = f
@@ -172,43 +197,58 @@ func (m *Mixer) Process(out [][]float32, seq Sequencer) (int, error) {
 	if len(out[0]) != len(out[1]) {
 		return 0, fmt.Errorf("mixer: output buffer lengths differ: %d and %d", len(out[0]), len(out[1]))
 	}
-	for s := range out[0] {
+	for start := 0; start < len(out[0]); {
 		if m.samplesToNextTick <= 0 {
 			whole, fraction := math.Modf(m.samplesPerTick + m.tickFraction)
-			m.samplesToNextTick = int(whole)
+			m.samplesToNextTick = max(1, int(whole))
 			m.tickFraction = fraction
 			if err := seq.Tick(); err != nil {
-				return s, err
+				return start, err
 			}
+			m.startTick()
 		}
-		m.samplesToNextTick--
-
-		var left, right float32
-		for _, v := range m.voices {
-			if !v.playing {
-				continue
-			}
-			if v.volume > 0 {
-				samp := v.interpolate(m.interpolation) * v.volume
-				// The conversions prevent fused multiply-adds, which round differently.
-				left += float32(samp * ((1 - v.pan) / 2))
-				right += float32(samp * ((v.pan + 1) / 2))
-			}
-			v.advance()
-		}
-		if m.post != nil {
-			left, right = m.post.Filter(left, right)
-		}
-		left *= m.gain
-		right *= m.gain
-		if !m.noGainLimit {
-			left = softClip(left)
-			right = softClip(right)
-		}
-		out[0][s] = left
-		out[1][s] = right
+		n := min(m.samplesToNextTick, len(out[0])-start)
+		m.mix(out[0][start:start+n], out[1][start:start+n])
+		m.samplesToNextTick -= n
+		start += n
 	}
 	return len(out[0]), nil
+}
+
+// startTick finds the voices to mix until the next tick. Only a tick starts voices.
+func (m *Mixer) startTick() {
+	m.active = m.active[:0]
+	for _, v := range m.voices {
+		if v.playing || (v.fade != nil && v.fade.playing) {
+			v.startTick()
+			m.active = append(m.active, v)
+		}
+	}
+}
+
+// mix fills part of the output.
+func (m *Mixer) mix(left, right []float32) {
+	clear(left)
+	clear(right)
+	for _, v := range m.active {
+		v.mix(left, right, m.interpolation, m.stereoWidth)
+		if v.fade != nil && v.fade.playing {
+			v.mixFade(left, right, m.interpolation, m.stereoWidth)
+		}
+	}
+	for s := range left {
+		l, r := left[s], right[s]
+		if m.post != nil {
+			l, r = m.post.Filter(l, r)
+		}
+		l *= m.gain
+		r *= m.gain
+		if !m.noGainLimit {
+			l = softClip(l)
+			r = softClip(r)
+		}
+		left[s], right[s] = l, r
+	}
 }
 
 // softClip applies smooth saturation that is linear for |x| < 0.8 and

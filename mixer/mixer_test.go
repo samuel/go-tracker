@@ -2,6 +2,7 @@ package mixer
 
 import (
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -72,6 +73,48 @@ func TestSetBPMInvalid(t *testing.T) {
 	for _, bpm := range []float64{0, -1, math.NaN(), math.Inf(1)} {
 		if err := r.mixer.SetBPM(bpm); err == nil {
 			t.Errorf("SetBPM(%v): expected error", bpm)
+		}
+	}
+}
+
+func TestVoicePool(t *testing.T) {
+	// Voices can start and stop at any tick, and the block size doesn't change the output.
+	const samples = 20000
+	run := func(block int) []float32 {
+		m, err := NewMixer(44100, 64, 125, &PlayerOptions{Interpolation: Hermite})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sample := Sample{Left: sineSample(3000)}
+		seq := &tickFunc{fn: func(tick int) {
+			if tick > 0 {
+				m.Voice(tick * 7 % 64).Stop()
+			}
+			v := m.Voice((tick*7 + 21) % 64)
+			v.Trigger(sample, tick, 3000)
+			v.SetDelta(0.3 + float64(tick)/10)
+			v.SetVolume(0.2)
+			v.SetGains(LinearPan(float32(tick%3 - 1)))
+		}}
+		var res []float32
+		for len(res) < 2*samples {
+			out := [][]float32{make([]float32, block), make([]float32, block)}
+			if _, err := m.Process(out, seq); err != nil {
+				t.Fatal(err)
+			}
+			for i := range block {
+				res = append(res, out[0][i], out[1][i])
+			}
+		}
+		return res[:2*samples]
+	}
+	want := run(samples)
+	if slices.Max(want) < 0.1 {
+		t.Fatal("no output")
+	}
+	for _, block := range []int{1, 7, 882, 4096} {
+		if !slices.Equal(run(block), want) {
+			t.Errorf("blocks of %d samples change the output", block)
 		}
 	}
 }

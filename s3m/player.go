@@ -219,8 +219,10 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 	}
 	if stereo {
 		mx.SetGain(float32(masterVolume) / 128)
+		mx.SetStereoWidth(p.separation)
 	} else {
 		mx.SetGain(float32(masterVolume) / 64)
+		mx.SetStereoWidth(0)
 	}
 	for i, cs := range m.ChannelSettings {
 		p.channels = append(p.channels, &channel{voice: mx.Voice(i), adlib: cs.AdLib()})
@@ -437,7 +439,7 @@ func (p *Player) Tick() error {
 // syncVoices passes the channels' rate and volume to their voices.
 func (p *Player) syncVoices() {
 	for _, ch := range p.channels {
-		ch.voice.SetPan(ch.pan)
+		ch.voice.SetGains(mixer.LinearPan(ch.pan))
 		if ch.hz == 0 || ch.adlib {
 			ch.voice.SetDelta(0)
 			ch.voice.SetVolume(0)
@@ -707,16 +709,18 @@ func (p *Player) startSample(ch *channel, offset int) {
 	end := inst.Length
 	if inst.Loop {
 		end = inst.LoopEnd
-		loop := inst.LoopSample
-		if loop == nil {
-			loop = inst.Sample
+	}
+	// An offset past the end plays nothing, even for a looped sample.
+	ch.voice.Trigger(mixer.Sample{Left: inst.Sample, Right: inst.RightSample}, offset, end)
+	if inst.Loop {
+		loop := mixer.Sample{Left: inst.LoopSample, Right: inst.RightLoopSample}
+		if loop.Left == nil {
+			loop = mixer.Sample{Left: inst.Sample, Right: inst.RightSample}
 		}
 		ch.voice.SetLoop(loop, inst.LoopStart, inst.LoopEnd)
 	} else {
-		ch.voice.SetLoop(nil, 0, 0)
+		ch.voice.SetLoop(mixer.Sample{}, 0, 0)
 	}
-	// An offset past the end plays nothing, even for a looped sample.
-	ch.voice.Trigger(inst.Sample, offset, end)
 	ch.restPos = -1
 }
 

@@ -122,6 +122,46 @@ func TestSampleFormats(t *testing.T) {
 	}
 }
 
+func TestStereoSample(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		length uint32
+		data   []byte
+		left   []float32
+		right  []float32
+	}{
+		{"complete", 3, []byte{0x40, 0, 0x80, 0x20, 0xc0, 0}, []float32{0.5, 0, -1}, []float32{0.25, -0.5, 0}},
+		{"right side cut off", 3, []byte{0x40, 0, 0x80, 0x20}, []float32{0.5, 0, -1}, []float32{0.25, 0, 0}},
+		{"no right side", 3, []byte{0x40, 0, 0x80}, []float32{0.5, 0, -1}, nil},
+		{"left side cut off", 4, []byte{0x40, 0, 0x80}, []float32{0.5, 0, -1}, nil},
+	} {
+		f := newTestFile()
+		f.instruments = []*testInstrument{{typ: InstrumentSample, flags: sampleStereo | sampleLoop, volume: 64,
+			c2spd: 8363, length: tt.length, loopEnd: tt.length}}
+		// The sample data is at the end of the file, without padding.
+		b := f.encode()
+		for len(b)%16 != 0 {
+			b = append(b, 0)
+		}
+		inst := 16 * int(binary.LittleEndian.Uint16(b[headerSize+len(f.orders):]))
+		b[inst+0x0d] = byte(len(b) / 16 >> 16)
+		binary.LittleEndian.PutUint16(b[inst+0x0e:], uint16(len(b)/16))
+		b = append(b, tt.data...)
+		m := decodeBytes(t, b, 1)
+		if got := m.Instruments[0]; !slices.Equal(got.Sample, tt.left) || !slices.Equal(got.RightSample, tt.right) {
+			t.Errorf("%s: got %v and %v, want %v and %v", tt.name, got.Sample, got.RightSample, tt.left, tt.right)
+		}
+		got := decodeBytes(t, b, 2).Instruments[0]
+		wantRight := 0
+		if tt.right != nil {
+			wantRight = got.Length
+		}
+		if len(got.RightSample) != wantRight || len(got.RightLoopSample) != wantRight || len(got.LoopSample) != got.Length {
+			t.Errorf("%s: oversampled lengths %d, %d, %d", tt.name, len(got.RightSample), len(got.RightLoopSample), len(got.LoopSample))
+		}
+	}
+}
+
 func TestOversample(t *testing.T) {
 	f := newTestFile()
 	data := make([]byte, 100)

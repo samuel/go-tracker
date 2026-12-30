@@ -20,7 +20,7 @@ func sineSample(n int) []float32 {
 func interpolateAt(mode Interpolation, v *Voice, pos, delta float64) float32 {
 	v.pos = pos
 	v.delta = delta
-	return v.interpolate(mode)
+	return v.interpolate(mode, v.sample.Left, v.loopSample.Left)
 }
 
 func TestInterpolateConstant(t *testing.T) {
@@ -29,8 +29,8 @@ func TestInterpolateConstant(t *testing.T) {
 	for _, mode := range allInterpolations {
 		for _, delta := range []float64{0.37, 1, 1.9, 4.3} {
 			v := &Voice{
-				sample: sample, end: n, looping: true,
-				loopSample: sample, loopStart: 0, loopEnd: n,
+				sample: Sample{Left: sample}, end: n, looping: true,
+				loopSample: Sample{Left: sample}, loopStart: 0, loopEnd: n,
 			}
 			for _, pos := range []float64{0, 0.1, 0.5, 7.3, 25.77, 48.7, 49.5, 49.99} {
 				if got := interpolateAt(mode, v, pos, delta); math.Abs(float64(got)-0.5) > 1e-5 {
@@ -48,14 +48,14 @@ func TestInterpolateLoopBoundary(t *testing.T) {
 	for i := range 32 {
 		sample[i] = 1
 	}
-	ref := &Voice{sample: sineSample(256), end: 256}
+	ref := &Voice{sample: Sample{Left: sineSample(256)}, end: 256}
 
 	for _, mode := range allInterpolations {
 		for _, delta := range []float64{0.5, 2.5} {
 			// The loop playing, at its start and end.
 			v := &Voice{
-				sample: sample, end: 64, looping: true,
-				loopSample: sample, loopStart: 32, loopEnd: 64,
+				sample: Sample{Left: sample}, end: 64, looping: true,
+				loopSample: Sample{Left: sample}, loopStart: 32, loopEnd: 64,
 			}
 			for _, pos := range []float64{32, 32.3, 33.5, 60.2, 62.5, 63.9} {
 				got := interpolateAt(mode, v, pos, delta)
@@ -66,8 +66,8 @@ func TestInterpolateLoopBoundary(t *testing.T) {
 			}
 			// The first pass reading forward into the loop.
 			v = &Voice{
-				sample: sample, end: 64,
-				loopSample: sample, loopStart: 32, loopEnd: 64,
+				sample: Sample{Left: sample}, end: 64,
+				loopSample: Sample{Left: sample}, loopStart: 32, loopEnd: 64,
 			}
 			for _, pos := range []float64{58.5, 63.2, 63.9} {
 				got := interpolateAt(mode, v, pos, delta)
@@ -88,7 +88,7 @@ func TestInterpolateSampleEdges(t *testing.T) {
 		}
 		for _, mode := range allInterpolations {
 			for _, delta := range []float64{0.5, 3} {
-				v := &Voice{sample: sample, end: float64(n)}
+				v := &Voice{sample: Sample{Left: sample}, end: float64(n)}
 				for _, pos := range []float64{0, 0.25, float64(n) - 0.5, float64(n), float64(n) + 20} {
 					got := interpolateAt(mode, v, pos, delta)
 					if math.IsNaN(float64(got)) || math.IsInf(float64(got), 0) {
@@ -104,7 +104,7 @@ func TestInterpolateSampleEdges(t *testing.T) {
 			continue
 		}
 		// Linear fades to silence past the end instead of holding the last value.
-		v := &Voice{sample: sample, end: float64(n)}
+		v := &Voice{sample: Sample{Left: sample}, end: float64(n)}
 		if got := interpolateAt(Linear, v, 0, 1); got != sample[0] {
 			t.Errorf("length %d: linear at 0 = %v, want %v", n, got, sample[0])
 		}

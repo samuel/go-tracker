@@ -1,5 +1,7 @@
 package mod
 
+import "github.com/samuel/gomod/mixer"
+
 // ptVibratoTable is the ProTracker vibrato and tremolo sine table (half a period).
 var ptVibratoTable = [32]int{
 	0x00, 0x18, 0x31, 0x4A, 0x61, 0x78, 0x8D, 0xA1,
@@ -96,13 +98,12 @@ func (ch *channel) setPeriod() {
 
 // trigger starts the instrument's sample from the channel's start position.
 func (ch *channel) trigger() {
-	ch.setOutPeriod(ch.period)
-	if ch.instrument == nil {
-		return
+	if ch.instrument != nil {
+		ch.triggered = true
+		ch.voice.Trigger(mixer.Sample{Left: ch.instrument.Sample}, ch.start, ch.end)
+		ch.updateLoop()
 	}
-	ch.triggered = true
-	ch.voice.Trigger(ch.instrument.Sample, ch.start, ch.end)
-	ch.updateLoop()
+	ch.setOutPeriod(ch.period)
 }
 
 // updateLoop sets the loop that plays when the current sample range ends. A channel that
@@ -117,9 +118,9 @@ func (ch *channel) updateLoop() {
 		if sample == nil {
 			sample = inst.Sample
 		}
-		ch.voice.SetLoop(sample, inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
+		ch.voice.SetLoop(mixer.Sample{Left: sample}, inst.RepeatStart, inst.RepeatStart+inst.RepeatLength)
 	} else {
-		ch.voice.SetLoop(nil, 0, 0)
+		ch.voice.SetLoop(mixer.Sample{}, 0, 0)
 	}
 	if ch.triggered {
 		ch.voice.PlayLoop()

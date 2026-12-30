@@ -457,7 +457,7 @@ func TestNoteTrigger(t *testing.T) {
 	ch := p.channels[0]
 
 	tickN(t, p, 1)
-	if !ch.voice.Playing() || ch.volume != 40 || ch.hz != st3Clock/1712 || ch.voice.Sample()[1] != inst.Sample[1] {
+	if !ch.voice.Playing() || ch.volume != 40 || ch.hz != st3Clock/1712 || ch.voice.Sample().Left[1] != inst.Sample[1] {
 		t.Errorf("row 0: playing %v volume %d hz %d", ch.voice.Playing(), ch.volume, ch.hz)
 	}
 	advance(t, p, 10)
@@ -480,7 +480,7 @@ func TestNoteTrigger(t *testing.T) {
 	pos := ch.voice.Pos()
 	tickN(t, p, 1)
 	if ch.voice.Pos() != pos || ch.volume != 63 || ch.c2spd != 16726 || ch.hz != st3Clock/1712 ||
-		len(ch.voice.Sample()) != 2000 {
+		len(ch.voice.Sample().Left) != 2000 {
 		t.Errorf("row 3: position %v (was %v) volume %d C2SPD %d hz %d", ch.voice.Pos(), pos, ch.volume,
 			ch.c2spd, ch.hz)
 	}
@@ -495,7 +495,7 @@ func TestNoteTrigger(t *testing.T) {
 	// After a cut the sample position rests at 1, so an instrument alone plays the new sample
 	// from there.
 	tickN(t, p, 1)
-	if !ch.voice.Playing() || ch.voice.Pos() != 1 || ch.volume != 40 || len(ch.voice.Sample()) != 1000 {
+	if !ch.voice.Playing() || ch.voice.Pos() != 1 || ch.volume != 40 || len(ch.voice.Sample().Left) != 1000 {
 		t.Errorf("row 5: playing %v position %v volume %d", ch.voice.Playing(), ch.voice.Pos(), ch.volume)
 	}
 
@@ -853,5 +853,34 @@ func TestSincSuppressesAliases(t *testing.T) {
 	}
 	if db := 20 * math.Log10(level(mixer.Sinc)/level(mixer.Linear)); db > -55 {
 		t.Errorf("alias at %.1f dB of the level with linear interpolation, want at most -55", db)
+	}
+}
+
+func TestStereoPlayback(t *testing.T) {
+	inst := rampInstrument(1000, true)
+	inst.Sample = slices.Repeat([]float32{0.5}, 1000)
+	inst.RightSample = slices.Repeat([]float32{-0.25}, 1000)
+	for _, tt := range []struct {
+		name  string
+		mono  bool
+		pan   *int
+		ratio float64 // of the right side to the left
+	}{
+		{"stereo", false, nil, -0.5},
+		{"mono option", false, new(int), 1},
+		{"mono file", true, nil, 1},
+	} {
+		m := testModule(1, []*Instrument{inst}, [][]Note{{note(4, 0, 1)}})
+		m.ChannelSettings[0].Pan = 7
+		m.Stereo = !tt.mono
+		p := newTestPlayer(t, m, &mixer.PlayerOptions{DefaultPan: tt.pan})
+		p.channels[0].pan = 0
+		buf := [][]float32{make([]float32, 100), make([]float32, 100)}
+		if _, err := p.Process(buf); err != nil {
+			t.Fatal(err)
+		}
+		if got := float64(buf[1][50] / buf[0][50]); buf[0][50] == 0 || math.Abs(got-tt.ratio) > 1e-3 {
+			t.Errorf("%s: sides %v and %v, want a ratio of %v", tt.name, buf[0][50], buf[1][50], tt.ratio)
+		}
 	}
 }

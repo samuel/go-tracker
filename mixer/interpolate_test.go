@@ -2,6 +2,7 @@ package mixer
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"samuelks.com/dsp"
@@ -52,11 +53,11 @@ func playSine(mode Interpolation, freq, delta float64) []float64 {
 		sample[i] = float32(math.Sin(2 * math.Pi * freq * float64(i)))
 	}
 	v := &Voice{}
-	v.Trigger(sample, 40, len(sample))
+	v.Trigger(Sample{Left: sample}, 40, len(sample))
 	v.SetDelta(delta)
 	out := make([]float64, n)
 	for i := range out {
-		out[i] = float64(v.interpolate(mode))
+		out[i] = float64(v.interpolate(mode, v.sample.Left, v.loopSample.Left))
 		v.advance()
 	}
 	return out
@@ -104,10 +105,10 @@ func TestSincDecimation(t *testing.T) {
 
 func TestZeroHold(t *testing.T) {
 	v := &Voice{}
-	v.Trigger([]float32{1, 2, 3}, 0, 3)
+	v.Trigger(Sample{Left: []float32{1, 2, 3}}, 0, 3)
 	v.SetDelta(0.25)
 	for i := range 12 {
-		if got, want := v.interpolate(ZeroHold), float32(1+i/4); got != want {
+		if got, want := v.interpolate(ZeroHold, v.sample.Left, v.loopSample.Left), float32(1+i/4); got != want {
 			t.Errorf("output %d = %v, want %v", i, got, want)
 		}
 		v.advance()
@@ -164,6 +165,54 @@ func TestOversampleLoop(t *testing.T) {
 				if math.Abs(float64(first[2*i]-v)) > 1e-4 {
 					t.Fatalf("%s, length %d: point %d changed from %v to %v", tt.name, length, i, v, first[2*i])
 				}
+			}
+		}
+	}
+}
+
+func TestUnrollPingPong(t *testing.T) {
+	sample := []float32{1, 2, 3, 4, 5, 6}
+	got, end := UnrollPingPong(sample, 2, 5)
+	if want := []float32{1, 2, 3, 4, 5, 5, 4, 3}; !slices.Equal(got, want) || end != len(want) {
+		t.Errorf("got %v, end %d; want %v, end %d", got, end, want, len(want))
+	}
+	if !slices.Equal(sample, []float32{1, 2, 3, 4, 5, 6}) {
+		t.Errorf("the input changed to %v", sample)
+	}
+	if got, end := UnrollPingPong(sample, 0, 1); !slices.Equal(got, []float32{1, 1}) || end != 2 {
+		t.Errorf("one point: got %v, end %d", got, end)
+	}
+}
+
+func TestPingPongOversample(t *testing.T) {
+	// Half a period of a cosine, sampled between the points where it turns, is a whole cosine when
+	// it plays forward and backward.
+	const n = 32
+	half := make([]float32, n)
+	for i := range half {
+		half[i] = float32(0.5 * math.Cos(math.Pi*(float64(i)+0.5)/n))
+	}
+	sample, end := UnrollPingPong(half, 0, n)
+	_, loop := OversampleLoop(sample, 2, end, 0, end)
+	var noise float64
+	for i, v := range loop {
+		d := float64(v) - 0.5*math.Cos(math.Pi*(float64(i)/2+0.5)/n)
+		noise = max(noise, math.Abs(d))
+	}
+	if noise > 1e-3 {
+		t.Errorf("error of %v", noise)
+	}
+}
+
+func TestSincCache(t *testing.T) {
+	// The cache is used across changes of the delta, and gives the same coefficients as without it.
+	c := &sincCache{}
+	want := make([]float32, sincTaps)
+	for _, delta := range []float64{1.5, 1.5, 7, 1.5, 2} {
+		for _, phase := range []int{0, 3, 3, sincPhases - 1} {
+			sinc.DownsampleCoeffs(want, phase, sincCutoff/delta)
+			if got := c.coeffs(delta, phase); !slices.Equal(got, want) {
+				t.Fatalf("delta %v phase %d: got %v, want %v", delta, phase, got, want)
 			}
 		}
 	}
