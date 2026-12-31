@@ -70,7 +70,7 @@ func playedInstruments(t *testing.T, p *Player) [][]string {
 	t.Helper()
 	var rows [][]string
 	p.SetLogger(func(format string, _ ...any) {
-		if format != rowLogFormat {
+		if format != mixer.RowLogFormat {
 			return
 		}
 		var names []string

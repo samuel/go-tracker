@@ -29,13 +29,40 @@ func (v *Voice) ClearFilter() {
 	v.filter = filterState{}
 }
 
-func (f *filterState) apply(left, right float32) (float32, float32) {
-	return f.step(&f.left, left), f.step(&f.right, right)
+// process filters a block, and returns the slices with the output. Left and right are the same slice for a
+// mono voice, which only needs one side unless their last outputs differ.
+func (f *filterState) process(left, right []float32, buf *block) (l, r []float32) {
+	if len(left) == 0 {
+		return left, right
+	}
+	if &left[0] == &right[0] {
+		if f.left == f.right {
+			f.step(&f.left, left)
+			f.right = f.left
+			return left, left
+		}
+		right = buf.right[:len(left)]
+		copy(right, left)
+	}
+	f.step(&f.left, left)
+	f.step(&f.right, right)
+	return left, right
 }
 
-func (f *filterState) step(last *[2]float32, in float32) float32 {
-	out := in*f.A + last[0]*f.B + last[1]*f.C
-	out = max(-filterLimit, min(filterLimit, out))
-	last[1], last[0] = last[0], out
-	return out
+func (f *filterState) step(last *[2]float32, data []float32) {
+	a, b, c := f.A, f.B, f.C
+	last0, last1 := last[0], last[1]
+	for i, in := range data {
+		// The last output is added last, so that the rest doesn't have to wait for it.
+		out := in*a + last1*c + last0*b
+		// Branches are faster than min and max here, because each output depends on the last.
+		if out > filterLimit {
+			out = filterLimit
+		} else if out < -filterLimit {
+			out = -filterLimit
+		}
+		last0, last1 = out, last0
+		data[i] = out
+	}
+	last[0], last[1] = last0, last1
 }

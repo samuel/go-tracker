@@ -36,8 +36,6 @@ const (
 	mixGain = 10.0 / 32
 	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
 	maxSeekTicks = 5_000_000
-	// rowLogFormat is the logger format for the start of a row, with the position and row.
-	rowLogFormat = "%3d %3d"
 )
 
 // status flags record what a tick changed. Values reach the voice only when their flag is set.
@@ -198,7 +196,6 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		mixer:      mx,
 		outputRate: outputSampleRate,
 		opts:       opts,
-		logf:       func(string, ...any) {},
 		separation: 1,
 		periods:    &amigaPeriods,
 	}
@@ -353,7 +350,7 @@ func (p *Player) Seek(order, row int) error {
 func (p *Player) run(order, row int) (bool, error) {
 	p.seeking = true
 	logf := p.logf
-	p.logf = func(string, ...any) {}
+	p.logf = nil
 	defer func() {
 		p.seeking = false
 		p.logf = logf
@@ -381,9 +378,6 @@ func (p *Player) looping() bool {
 
 // SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (p *Player) SetLogger(fn mixer.LoggerFunc) {
-	if fn == nil {
-		fn = func(string, ...any) {}
-	}
 	p.logf = fn
 }
 
@@ -437,17 +431,15 @@ func (p *Player) readRow() {
 	if pattern := p.pattern(p.order); p.row < len(pattern) {
 		row = pattern[p.row]
 	}
-	p.logf(rowLogFormat, p.order, p.row)
+	mixer.LogRow(p.logf, p.order, p.row, row, len(p.channels))
 	for i, ch := range p.channels {
 		var n Note
 		if row != nil {
 			n = row[i]
 		}
-		p.logf(" | %s", n)
 		p.newNote(ch, n)
 		p.updateOutput(ch)
 	}
-	p.logf("\n")
 }
 
 // songLooped records the row about to play and reports whether the song repeats from here. Rows
@@ -505,7 +497,7 @@ func (p *Player) nextRow() {
 }
 
 func (p *Player) setTempo(bpm int) {
-	if err := p.mixer.SetBPM(float64(bpm)); err != nil {
+	if err := p.mixer.SetBPM(float64(bpm)); err != nil && p.logf != nil {
 		p.logf("%s\n", err)
 	}
 }

@@ -14,10 +14,8 @@ import (
 const (
 	middleC        = 428
 	rowsPerPattern = 64
-	// rowLogFormat is the logger format for the start of a row, with the song position and row.
-	rowLogFormat = "%2d %2d"
-	panningRange = 256
-	defaultPan   = panningRange / 2
+	panningRange   = 256
+	defaultPan     = panningRange / 2
 	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
 	maxSeekTicks = 5_000_000
 )
@@ -137,7 +135,6 @@ func NewPlayer(mod *Mod, outputSampleRate int, opt *mixer.PlayerOptions) (*Playe
 		separation:       separation,
 		timing:           opts.Timing,
 		periods:          periodsForType(mod.Type),
-		logf:             func(string, ...any) {},
 		amigaFilter:      newAmigaFilter(outputSampleRate, opts.AmigaModel),
 		loops:            mixer.NewLoopDetector(rows),
 	}
@@ -257,7 +254,7 @@ func (player *Player) Seek(position, row int) error {
 	player.reset()
 	player.seeking = true
 	logf := player.logf
-	player.logf = func(string, ...any) {}
+	player.logf = nil
 	found := false
 	for ticks := 0; ticks < maxSeekTicks && !found; ticks++ {
 		found = player.atRow(position, row)
@@ -329,9 +326,6 @@ func (player *Player) inPatternLoop() bool {
 
 // SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (player *Player) SetLogger(fn mixer.LoggerFunc) {
-	if fn == nil {
-		fn = func(string, ...any) {}
-	}
 	player.logf = fn
 }
 
@@ -406,17 +400,15 @@ func (player *Player) rowTick() error {
 		}
 		player.playPosition = player.position
 		player.playRow = player.row
-		player.logf(rowLogFormat, player.position, player.row)
 		notes := player.mod.Patterns[player.mod.PatternTable[player.position]][player.row]
+		mixer.LogRow(player.logf, player.position, player.row, notes, len(player.channels))
 		for i, ch := range player.channels {
-			player.logf(" | %s", notes[i])
 			ch.playVoice(notes[i])
 			ch.outVolume = ch.volume
 		}
 		for _, ch := range player.channels {
 			ch.updateLoop()
 		}
-		player.logf("\n")
 	} else {
 		for _, ch := range player.channels {
 			ch.checkEffects()

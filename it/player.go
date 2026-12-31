@@ -30,8 +30,6 @@ const (
 	jumpRow = 0xFFFE
 	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
 	maxSeekTicks = 5_000_000
-	// rowLogFormat is the logger format for the start of a row, with the position and row.
-	rowLogFormat = "%3d %3d"
 )
 
 // noteMask has the parts of the row that a channel is processing. Repeats of a row by a pattern delay only
@@ -271,7 +269,6 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		mixer:      mx,
 		outputRate: outputSampleRate,
 		opts:       opts,
-		logf:       func(string, ...any) {},
 		separation: 1,
 	}
 	if opts.DefaultPan != nil {
@@ -447,7 +444,7 @@ func (p *Player) Seek(order, row int) error {
 func (p *Player) run(order, row int) (bool, error) {
 	p.seeking = true
 	logf := p.logf
-	p.logf = func(string, ...any) {}
+	p.logf = nil
 	defer func() {
 		p.seeking = false
 		p.logf = logf
@@ -478,9 +475,6 @@ func (p *Player) looping() bool {
 
 // SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (p *Player) SetLogger(fn mixer.LoggerFunc) {
-	if fn == nil {
-		fn = func(string, ...any) {}
-	}
 	p.logf = fn
 }
 
@@ -644,17 +638,19 @@ func (p *Player) readNotes() error {
 	if !p.looping() && p.songLooped() {
 		return mixer.ErrEndOfSong
 	}
-	p.logf(rowLogFormat, int(p.currentOrder), int(p.row))
+	var notes []Note
+	if pattern != nil {
+		notes = pattern[p.row]
+	}
+	mixer.LogRow(p.logf, int(p.currentOrder), int(p.row), notes, len(p.channels))
 	for _, ch := range p.channels {
 		ch.flags &^= channelUpdate | channelUpdateAlways | channelRowRead | channelUpdateVolume
 	}
-	row := int(p.row)
 	for i, ch := range p.channels {
 		var n Note
-		if pattern != nil {
-			n = pattern[row][i]
+		if notes != nil {
+			n = notes[i]
 		}
-		p.logf(" | %s", n)
 		if n == (Note{}) {
 			continue
 		}
@@ -662,7 +658,6 @@ func (p *Player) readNotes() error {
 		ch.command, ch.param = n.Command, n.Param
 		p.startNote(ch)
 	}
-	p.logf("\n")
 	return nil
 }
 
@@ -715,7 +710,7 @@ func (p *Player) songLooped() bool {
 
 func (p *Player) setTempo(bpm uint8) {
 	p.tempo = bpm
-	if err := p.mixer.SetBPM(float64(bpm)); err != nil {
+	if err := p.mixer.SetBPM(float64(bpm)); err != nil && p.logf != nil {
 		p.logf("%s\n", err)
 	}
 }

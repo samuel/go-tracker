@@ -70,7 +70,7 @@ func FuzzPlayer(f *testing.F) {
 		}
 		rows := 0
 		p.SetLogger(func(format string, _ ...any) {
-			if format == rowLogFormat {
+			if format == mixer.RowLogFormat {
 				rows++
 			}
 		})

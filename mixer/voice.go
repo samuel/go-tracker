@@ -60,17 +60,30 @@ func (r *volumeRamp) setTarget(left, right float32, length int) {
 	r.remaining = length
 }
 
-func (r *volumeRamp) advance() {
-	if r.remaining == 0 {
+// addTo adds l and r to the output while the volume moves, for up to the remaining number of samples.
+func (r *volumeRamp) addTo(outLeft, outRight, inLeft, inRight []float32) {
+	if len(outLeft) == 0 {
 		return
 	}
-	r.remaining--
+	r.remaining -= len(outLeft)
+	last := len(outLeft)
 	if r.remaining == 0 {
-		r.left, r.right = r.targetLeft, r.targetRight
-		return
+		last-- // at the target, without the rounding errors of the steps
 	}
-	r.left += r.stepLeft
-	r.right += r.stepRight
+	left, right, stepLeft, stepRight := r.left, r.right, r.stepLeft, r.stepRight
+	outRight, inLeft, inRight = outRight[:len(outLeft)], inLeft[:len(outLeft)], inRight[:len(outLeft)]
+	for i := range outLeft[:last] {
+		left += stepLeft
+		right += stepRight
+		outLeft[i] += inLeft[i] * left
+		outRight[i] += inRight[i] * right
+	}
+	if r.remaining == 0 {
+		left, right = r.targetLeft, r.targetRight
+		outLeft[last] += inLeft[last] * left
+		outRight[last] += inRight[last] * right
+	}
+	r.left, r.right = left, right
 }
 
 func newVoice(rampLength int) *Voice {
@@ -226,61 +239,189 @@ func (v *Voice) startTick(samples int) {
 	}
 }
 
+// blockSize is the number of output samples that a voice renders at a time.
+const blockSize = 256
+
+// block has the interpolated output of a voice.
+type block struct {
+	left, right [blockSize]float32
+}
+
 // mix adds the voice to the output and moves the position. Width narrows stereo samples, from 1 (as
 // stored) to 0 (mono).
-func (v *Voice) mix(left, right []float32, mode Interpolation, width float32) {
-	ramping := v.ramp.length > 0
-	if v.filter.active {
-		v.mixFiltered(left, right, mode, width)
-		return
-	}
-	for s := range left {
-		if !v.playing {
-			return
-		}
-		if ramping {
-			v.ramp.advance()
-			if v.ramp.left != 0 || v.ramp.right != 0 {
-				l, r := v.interpolateStereo(mode, width)
-				left[s] += l * v.ramp.left
-				right[s] += r * v.ramp.right
+func (v *Voice) mix(left, right []float32, mode Interpolation, width float32, buf *block) {
+	for len(left) > 0 && v.playing {
+		n := min(len(left), blockSize)
+		if v.silent() && !v.filter.active {
+			v.advanceSilent(n)
+		} else {
+			l, r := buf.left[:n], buf.left[:n]
+			if v.sample.Right != nil || v.loopSample.Right != nil {
+				r = buf.right[:n]
 			}
-		} else if v.volume > 0 {
-			l, r := v.interpolateStereo(mode, width)
-			// The conversions prevent fused multiply-adds, which round differently.
-			left[s] += float32(l * v.volume * v.leftGain)
-			right[s] += float32(r * v.volume * v.rightGain)
+			// The rest of the output gets nothing if the sample ends.
+			n = v.read(l, r, mode, width)
+			l, r = l[:n], r[:n]
+			if v.filter.active {
+				// A filter also runs while the voice is silent.
+				l, r = v.filter.process(l, r, buf)
+			}
+			v.addTo(left[:n], right[:n], l, r)
 		}
-		v.advance()
+		left, right = left[n:], right[n:]
 	}
 }
 
-// mixFiltered is mix for a voice with a filter, which also runs while the voice is silent.
-func (v *Voice) mixFiltered(left, right []float32, mode Interpolation, width float32) {
-	ramping := v.ramp.length > 0
-	for s := range left {
-		if !v.playing {
-			return
+// silent reports whether the volume is zero until the next tick.
+func (v *Voice) silent() bool {
+	if v.ramp.length > 0 {
+		return v.ramp.remaining == 0 && v.ramp.left == 0 && v.ramp.right == 0
+	}
+	return !(v.volume > 0)
+}
+
+// addTo adds l and r to the output at the voice's volume. L and r can be the same.
+func (v *Voice) addTo(left, right, l, r []float32) {
+	if v.ramp.length == 0 {
+		volume, leftGain, rightGain := v.volume, v.leftGain, v.rightGain
+		right, l, r = right[:len(left)], l[:len(left)], r[:len(left)]
+		for i := range left {
+			// The conversions prevent fused multiply-adds, which round differently.
+			left[i] += float32(l[i] * volume * leftGain)
+			right[i] += float32(r[i] * volume * rightGain)
 		}
-		l, r := v.interpolateStereo(mode, width)
-		l, r = v.filter.apply(l, r)
-		if ramping {
-			v.ramp.advance()
-			left[s] += l * v.ramp.left
-			right[s] += r * v.ramp.right
+		return
+	}
+	n := min(len(left), v.ramp.remaining)
+	v.ramp.addTo(left[:n], right[:n], l[:n], r[:n])
+	left, right, l, r = left[n:], right[n:], l[n:], r[n:]
+	leftGain, rightGain := v.ramp.left, v.ramp.right
+	right, l, r = right[:len(left)], l[:len(left)], r[:len(left)]
+	for i := range left {
+		left[i] += l[i] * leftGain
+		right[i] += r[i] * rightGain
+	}
+}
+
+// read fills left and right with the interpolated sample and moves the position. For a mono voice both
+// are the same slice. It returns the number of samples, which is less than the length if the voice stops.
+func (v *Voice) read(left, right []float32, mode Interpolation, width float32) int {
+	stereo := &left[0] != &right[0]
+	for n := 0; n < len(left); {
+		if count := v.readInside(left[n:], right[n:], stereo, mode); count > 0 {
+			if stereo && width != 1 {
+				narrow(left[n:n+count], right[n:n+count], width)
+			}
+			n += count
+			v.wrap()
 		} else {
-			left[s] += l * v.volume * v.leftGain
-			right[s] += r * v.volume * v.rightGain
+			// The points around the position continue into the loop, or are outside the sample.
+			l, r := v.interpolateStereo(mode, width)
+			left[n] = l
+			if stereo {
+				right[n] = r
+			}
+			n++
+			v.advance()
 		}
-		v.advance()
+		if !v.playing {
+			return n
+		}
+	}
+	return len(left)
+}
+
+// readInside is read for as long as all points that the interpolation needs are in the current range. It
+// returns the number of samples, and leaves the position past the end of the range if it gets there.
+func (v *Voice) readInside(left, right []float32, stereo bool, mode Interpolation) int {
+	start := 0
+	if v.looping {
+		start = v.loopStart
+	}
+	before, points := mode.window()
+	if !(v.pos >= float64(start+before) && v.delta >= 0) {
+		return 0
+	}
+	data := v.sample.Left[:min(int(v.end), len(v.sample.Left))]
+	if !stereo {
+		var n int
+		n, v.pos = v.readSide(left, data, mode, before, points)
+		return n
+	}
+	other := v.sample.Right
+	if other == nil {
+		other = v.sample.Left
+	}
+	other = other[:len(data)]
+	v.readSide(right, other, mode, before, points)
+	var n int
+	n, v.pos = v.readSide(left, data, mode, before, points)
+	return n
+}
+
+// readSide interpolates data from the current position until the points that it needs are past the end. It
+// returns the number of samples and the new position.
+func (v *Voice) readSide(dst, data []float32, mode Interpolation, before, points int) (int, float64) {
+	if mode == Linear {
+		return readLinear(dst, data, v.pos, v.delta)
+	}
+	pos := v.pos
+	for i := range dst {
+		n := int(pos)
+		first := n - before
+		if first < 0 || first > len(data)-points {
+			return i, pos
+		}
+		dst[i] = v.interpolatePoints(mode, data[first:first+points], pos-float64(n))
+		pos += v.delta
+	}
+	return len(dst), pos
+}
+
+func readLinear(dst, data []float32, pos, delta float64) (int, float64) {
+	for i := range dst {
+		n := int(pos)
+		next := n + 1
+		if uint(n) >= uint(len(data)) || uint(next) >= uint(len(data)) {
+			return i, pos
+		}
+		a := data[n]
+		dst[i] = a + float32(pos-float64(n))*(data[next]-a)
+		pos += delta
+	}
+	return len(dst), pos
+}
+
+// narrow moves the sides of a stereo signal together. A width of 0 makes it mono.
+func narrow(left, right []float32, width float32) {
+	for i, l := range left {
+		r := right[i]
+		mid, side := (l+r)/2, (l-r)/2*width
+		left[i], right[i] = mid+side, mid-side
+	}
+}
+
+// advanceSilent moves the position by a number of output samples.
+func (v *Voice) advanceSilent(n int) {
+	for n > 0 && v.playing {
+		pos, delta, end := v.pos, v.delta, v.end
+		for n > 0 {
+			pos += delta
+			n--
+			if !(pos < end) {
+				break
+			}
+		}
+		v.pos = pos
+		v.wrap()
 	}
 }
 
 // mixFade adds the sound that is fading out to the output.
-func (v *Voice) mixFade(left, right []float32, mode Interpolation, width float32) {
+func (v *Voice) mixFade(left, right []float32, mode Interpolation, width float32, buf *block) {
 	f := v.fade
 	n := min(len(left), f.ramp.remaining)
-	f.mix(left[:n], right[:n], mode, width)
+	f.mix(left[:n], right[:n], mode, width, buf)
 	if f.ramp.remaining == 0 {
 		f.playing = false
 	}
@@ -290,6 +431,11 @@ func (v *Voice) mixFade(left, right []float32, mode Interpolation, width float32
 // the current range ends.
 func (v *Voice) advance() {
 	v.pos += v.delta
+	v.wrap()
+}
+
+// wrap continues into the loop, or stops, if the position is past the end of the current range.
+func (v *Voice) wrap() {
 	if v.pos < v.end {
 		return
 	}
@@ -374,34 +520,33 @@ func (v *Voice) interpolateStereo(mode Interpolation, width float32) (left, righ
 // its end. Points outside the sample are silent.
 func (v *Voice) interpolate(mode Interpolation, data, loop []float32) float32 {
 	fl := math.Floor(v.pos)
-	n := int(fl)
-	frac := v.pos - fl
+	before, points := mode.window()
+	var buf [sincTaps]float32
+	v.gather(buf[:points], data, loop, int(fl)-before)
+	return v.interpolatePoints(mode, buf[:points], v.pos-fl)
+}
+
+// interpolatePoints interpolates between points, which are the ones that Interpolation.window describes,
+// at a fraction past the point at the position.
+func (v *Voice) interpolatePoints(mode Interpolation, points []float32, frac float64) float32 {
 	switch mode {
 	case ZeroHold:
-		return v.at(data, loop, n)
+		return points[0]
 	case Hermite: // 4-point, 3rd-order Hermite (x-form)
-		var buf [4]float32
-		v.gather(buf[:], data, loop, n-1)
-		return dsp.InterpHermite4p3o(buf[:], 1+float32(frac))
+		return dsp.InterpHermite4p3o(points, 1+float32(frac))
 	case Optimal:
-		var buf [6]float32
-		v.gather(buf[:], data, loop, n-2)
-		return dsp.InterpOptimal2x6p5o(buf[:], 2+float32(frac))
+		return dsp.InterpOptimal2x6p5o(points, 2+float32(frac))
 	case Sinc:
-		var buf [sincTaps]float32
-		v.gather(buf[:], data, loop, n-(sincHalf-1))
 		phase := sinc.PhaseIndex(frac)
 		if v.delta > 1 {
 			if v.sinc == nil {
 				v.sinc = &sincCache{}
 			}
-			return sinc.Apply(buf[:], v.sinc.coeffs(v.delta, phase))
+			return sinc.Apply(points, v.sinc.coeffs(v.delta, phase))
 		}
-		return sinc.Apply(buf[:], sinc.PhaseCoeffs(phase))
+		return sinc.Apply(points, sinc.PhaseCoeffs(phase))
 	default:
-		var buf [2]float32
-		v.gather(buf[:], data, loop, n)
-		return dsp.InterpLinear(buf[:], float32(frac))
+		return points[0] + float32(frac)*(points[1]-points[0])
 	}
 }
 

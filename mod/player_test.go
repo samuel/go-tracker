@@ -50,7 +50,7 @@ func newTestPlayer(t *testing.T, m *Mod, opts *mixer.PlayerOptions) *Player {
 func tickRows(p *Player, n int) ([][2]int, error) {
 	var rows [][2]int
 	p.SetLogger(func(format string, args ...any) {
-		if format == rowLogFormat {
+		if format == mixer.RowLogFormat {
 			rows = append(rows, [2]int{args[0].(int), args[1].(int)})
 		}
 	})

@@ -33,7 +33,7 @@ func TestStereoSample(t *testing.T) {
 			v.SetVolume(1)
 			v.SetGains(tt.leftGain, tt.rightGain)
 			l, r := make([]float32, 100), make([]float32, 100)
-			v.mix(l, r, mode, tt.width)
+			v.mix(l, r, mode, tt.width, &block{})
 			got := [4]float32{l[25], r[25], l[75], r[75]}
 			for i := range got {
 				if math.Abs(float64(got[i]-tt.want[i])) > 1e-5 {

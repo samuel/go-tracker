@@ -90,7 +90,7 @@ func playSong(t *testing.T, m *Module, opts *mixer.PlayerOptions, maxTicks int) 
 	p := newTestPlayer(t, m, opts)
 	var pl played
 	p.SetLogger(func(format string, a ...any) {
-		if format == rowLogFormat {
+		if format == mixer.RowLogFormat {
 			pl.rows = append(pl.rows, [2]int{a[0].(int), a[1].(int)})
 		}
 	})

@@ -59,7 +59,7 @@ func playedRows(t *testing.T, p *Player) [][2]int {
 	t.Helper()
 	var rows [][2]int
 	p.SetLogger(func(format string, args ...any) {
-		if format == rowLogFormat {
+		if format == mixer.RowLogFormat {
 			rows = append(rows, [2]int{args[0].(int), args[1].(int)})
 		}
 	})

@@ -24,6 +24,23 @@ var InterpolationFromName = map[string]Interpolation{
 	"sinc":     Sinc,
 }
 
+// window returns the points that the interpolation reads: how many are before the one at the position,
+// and how many there are in total.
+func (mode Interpolation) window() (before, points int) {
+	switch mode {
+	case ZeroHold:
+		return 0, 1
+	case Hermite:
+		return 1, 4
+	case Optimal:
+		return 2, 6
+	case Sinc:
+		return sincHalf - 1, sincTaps
+	default:
+		return 0, 2
+	}
+}
+
 const (
 	sincTaps   = 16 // FIR taps per polyphase phase
 	sincHalf   = sincTaps / 2

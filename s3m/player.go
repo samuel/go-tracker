@@ -25,8 +25,6 @@ const (
 	minTempo = 0x20
 	// maxSeekTicks limits how much of a song Seek runs, about a day at 50 ticks per second.
 	maxSeekTicks = 5_000_000
-	// rowLogFormat is the logger format for the start of a row, with the order and row.
-	rowLogFormat = "%3d %2d"
 )
 
 // Period limits, in ST3 periods.
@@ -200,7 +198,6 @@ func NewPlayer(m *Module, outputSampleRate int, opt *mixer.PlayerOptions) (*Play
 		mixer:      mx,
 		outputRate: outputSampleRate,
 		opts:       opts,
-		logf:       func(string, ...any) {},
 		loops:      mixer.NewLoopDetector(rows),
 		flags:      m.Flags,
 	}
@@ -377,7 +374,7 @@ func (p *Player) Seek(ord, row int) error {
 func (p *Player) run(ord, row int) (bool, error) {
 	p.seeking = true
 	logf := p.logf
-	p.logf = func(string, ...any) {}
+	p.logf = nil
 	defer func() {
 		p.seeking = false
 		p.logf = logf
@@ -407,9 +404,6 @@ func (p *Player) looping() bool {
 
 // SetLogger sets the function that logs rows as they play. Nil turns logging off.
 func (p *Player) SetLogger(fn mixer.LoggerFunc) {
-	if fn == nil {
-		fn = func(string, ...any) {}
-	}
 	p.logf = fn
 }
 
@@ -548,9 +542,8 @@ func (p *Player) doNotes() error {
 		return mixer.ErrEndOfSong
 	}
 	row := p.module.Patterns[p.pattern][p.row]
-	p.logf(rowLogFormat, p.ord-1, p.row)
+	mixer.LogRow(p.logf, p.ord-1, p.row, row, len(row))
 	for i, n := range row {
-		p.logf(" | %s", n)
 		if n == (Note{}) {
 			continue
 		}
@@ -575,7 +568,6 @@ func (p *Player) doNotes() error {
 		ch.cmd, ch.info = uint8(n.Command), uint8(n.Info)
 		p.newNote(ch, false)
 	}
-	p.logf("\n")
 	return nil
 }
 

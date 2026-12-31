@@ -168,3 +168,74 @@ func TestContinue(t *testing.T) {
 		}
 	}
 }
+
+// TestBlocks checks that rendering in blocks gives the same output as one sample at a time, which reads each
+// point through at.
+func TestBlocks(t *testing.T) {
+	data, other := make([]float32, 700), make([]float32, 700)
+	for i := range data {
+		data[i] = float32(math.Sin(float64(i) * 0.37))
+		other[i] = float32(math.Cos(float64(i) * 0.61))
+	}
+	mono, stereo := Sample{Left: data}, Sample{Left: data, Right: other}
+	const samples = 1500
+	for _, tt := range []struct {
+		name               string
+		sample, loop       Sample
+		end                int
+		loopStart, loopEnd int
+	}{
+		{"no loop", mono, Sample{}, 700, 0, 0},
+		{"end past the data", mono, Sample{}, 720, 0, 0},
+		{"loop", mono, mono, 700, 300, 700},
+		{"short loop", mono, mono, 50, 40, 43},
+		{"stereo loop", stereo, stereo, 700, 100, 650},
+		{"mono into stereo", mono, stereo, 200, 10, 400},
+		{"stereo into mono", stereo, mono, 200, 10, 400},
+	} {
+		for mode := Linear; mode <= Sinc; mode++ {
+			for _, delta := range []float64{0, 0.313, 1, 2.71, 45.5} {
+				for _, filter := range []bool{false, true} {
+					newTestVoice := func() *Voice {
+						v := newVoice(100)
+						v.Trigger(tt.sample, 3, tt.end)
+						v.SetLoop(tt.loop, tt.loopStart, tt.loopEnd)
+						v.SetDelta(delta)
+						v.SetVolume(0.7)
+						v.SetGains(0.9, 0.4)
+						if filter {
+							v.SetFilter(Filter{A: 0.1, B: 1.5, C: -0.6})
+						}
+						v.startTick(samples)
+						return v
+					}
+					v, ref := newTestVoice(), newTestVoice()
+					left, right := make([]float32, samples), make([]float32, samples)
+					v.mix(left, right, mode, 0.5, &block{})
+					for i := range samples {
+						var l, r float32
+						if ref.playing {
+							l, r = ref.interpolateStereo(mode, 0.5)
+							if filter {
+								one, two := []float32{l}, []float32{r}
+								ref.filter.step(&ref.filter.left, one)
+								ref.filter.step(&ref.filter.right, two)
+								l, r = one[0], two[0]
+							}
+							gain := min(1, float32(i+1)/100)
+							l, r = l*gain*0.7*0.9, r*gain*0.7*0.4
+							ref.advance()
+						}
+						if math.Abs(float64(left[i]-l)) > 1e-5 || math.Abs(float64(right[i]-r)) > 1e-5 {
+							t.Fatalf("%s, mode %d, delta %v, filter %v: sample %d is %v, %v, want %v, %v",
+								tt.name, mode, delta, filter, i, left[i], right[i], l, r)
+						}
+					}
+					if v.pos != ref.pos || v.playing != ref.playing || v.looping != ref.looping {
+						t.Errorf("%s, mode %d, delta %v: position %v, want %v", tt.name, mode, delta, v.pos, ref.pos)
+					}
+				}
+			}
+		}
+	}
+}

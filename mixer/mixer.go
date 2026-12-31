@@ -13,6 +13,25 @@ var ErrEndOfSong = errors.New("mixer: end of song")
 
 type LoggerFunc func(string, ...any)
 
+// RowLogFormat is the logger format for the start of a row, with the position and row.
+const RowLogFormat = "%3d %3d"
+
+// LogRow logs a row with a note for each channel. A nil notes is an empty row. It does nothing if log is nil.
+func LogRow[N any](log LoggerFunc, position, row int, notes []N, channels int) {
+	if log == nil {
+		return
+	}
+	log(RowLogFormat, position, row)
+	for i := range channels {
+		var n N
+		if notes != nil {
+			n = notes[i]
+		}
+		log(" | %s", n)
+	}
+	log("\n")
+}
+
 type PlayerOptions struct {
 	// DefaultPan is how far channels are panned from the center, from 0 (mono) to 256
 	// (hard left and right). Nil uses the format's default.
@@ -116,6 +135,7 @@ type Mixer struct {
 	samplesToNextTick int
 	tickFraction      float64 // part of a sample carried over to the next tick
 	immediateTempo    bool
+	block             block
 }
 
 // NewMixer returns a mixer with the given number of voices and tempo. Formats can use more voices than
@@ -260,30 +280,44 @@ func (m *Mixer) mix(left, right []float32) {
 	clear(left)
 	clear(right)
 	for _, v := range m.active {
-		v.mix(left, right, m.interpolation, m.stereoWidth)
+		v.mix(left, right, m.interpolation, m.stereoWidth, &m.block)
 		if v.fade != nil && v.fade.playing {
-			v.mixFade(left, right, m.interpolation, m.stereoWidth)
+			v.mixFade(left, right, m.interpolation, m.stereoWidth, &m.block)
 		}
 	}
-	for s := range left {
-		l, r := left[s], right[s]
-		if m.post != nil {
-			l, r = m.post.Filter(l, r)
+	if m.post != nil {
+		for s := range left {
+			left[s], right[s] = m.post.Filter(left[s], right[s])
 		}
-		l *= m.gain
-		r *= m.gain
-		if !m.noGainLimit {
-			l = softClip(l)
-			r = softClip(r)
+	}
+	m.applyGain(left)
+	m.applyGain(right)
+}
+
+func (m *Mixer) applyGain(samples []float32) {
+	gain := m.gain
+	if m.noGainLimit {
+		for i := range samples {
+			samples[i] *= gain
 		}
-		left[s], right[s] = l, r
+		return
+	}
+	for i, v := range samples {
+		v *= gain
+		if v > clipKnee || v < -clipKnee {
+			v = softClip(v)
+		}
+		samples[i] = v
 	}
 }
+
+// clipKnee is the level where soft clipping starts.
+const clipKnee = float32(0.8)
 
 // softClip applies smooth saturation that is linear for |x| < 0.8 and
 // asymptotically approaches ±1 for large inputs, with a continuous derivative at the knee.
 func softClip(x float32) float32 {
-	const knee = float32(0.8)
+	const knee = clipKnee
 	const headroom = float32(0.2) // 1.0 - knee
 	if x > knee {
 		t := (x - knee) / headroom
