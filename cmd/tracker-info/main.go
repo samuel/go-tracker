@@ -158,7 +158,7 @@ func bufferReader(r io.Reader, size int64) (*bufferedReader, error) {
 			r: bytes.NewReader(b),
 		}, nil
 	}
-	tf, err := os.CreateTemp("", "mod-info-")
+	tf, err := os.CreateTemp("", "tracker-info-")
 	if err != nil {
 		return nil, fmt.Errorf("bufferedReader temp file creation failed: %w", err)
 	}

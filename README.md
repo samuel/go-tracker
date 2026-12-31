@@ -17,14 +17,14 @@ go test ./...
 
 ## Commands
 
-`playmod` plays a song, or renders it to a 16-bit stereo WAV file with `-o`:
+`tracker-play` plays a song, or renders it to a 16-bit stereo WAV file with `-o`:
 
 ```bash
-go run ./cmd/playmod file.mod
-go run ./cmd/playmod file.s3m
-go run ./cmd/playmod file.xm
-go run ./cmd/playmod file.it
-go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
+go run ./cmd/tracker-play file.mod
+go run ./cmd/tracker-play file.s3m
+go run ./cmd/tracker-play file.xm
+go run ./cmd/tracker-play file.it
+go run ./cmd/tracker-play -inter sinc -oversample 2 -o out.wav file.mod
 ```
 
 | Flag | Default | Meaning |
@@ -42,12 +42,12 @@ go run ./cmd/playmod -inter sinc -oversample 2 -o out.wav file.mod
 | `-normalize` | | With `-o`, scale the output so that its peak is at full scale, instead of clipping loud parts |
 | `-v` | | Log rows as they play |
 
-`mod-info` prints the format, title, channel, instrument, pattern, and position counts, and the
+`tracker-info` prints the format, title, channel, instrument, pattern, and position counts, and the
 effects used, for every MOD, S3M, XM, and IT file under a path, including inside ZIP files. It continues after
 files that it can't read, and then exits with status 1:
 
 ```bash
-go run ./cmd/mod-info ~/music
+go run ./cmd/tracker-info ~/music
 ```
 
 ## Packages
