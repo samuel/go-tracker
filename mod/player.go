@@ -7,8 +7,9 @@ import (
 	"samuelks.com/tracker/mixer"
 )
 
-// The replayer follows the ProTracker 2 replay routine: effects, sample triggering, and the
-// order in which rows and song positions advance match it, including its quirks.
+// The replayer is a port of the one in pt2-clone (Copyright (c) 2010-2026 Olav Sørensen, BSD 3-Clause License), a
+// C port of the ProTracker 2 replay routine. Effects, sample triggering, and the order in which rows and song
+// positions advance match it, including its quirks.
 
 const (
 	middleC        = 428

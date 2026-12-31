@@ -56,7 +56,8 @@ go run ./cmd/tracker-info ~/music
   a `Player`.
 - `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
   panning, and soft clipping.
-- `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine.
+- `mod` — The MOD decoder and encoder, and a port of the ProTracker 2 replay routine (from
+  pt2-clone).
 - `s3m` — The Scream Tracker 3 (S3M) decoder and a port of the ST3.21 replay routine (from
   st3play).
 - `xm` — The FastTracker 2 (XM) decoder, for files of version 1.04, and a port of the FT2.09
@@ -84,3 +85,10 @@ for {
 	}
 }
 ```
+
+## License
+
+MIT; see [LICENSE](LICENSE). The replayers are ports of pt2-clone, st3play, ft2play, and it2play by Olav Sørensen,
+under the BSD 3-Clause License; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). The songs in `testdata` are
+from the [OpenMPT wiki](https://wiki.openmpt.org/Development:_Test_Cases/IT), whose content is available under
+Creative Commons Attribution-ShareAlike unless otherwise noted.
