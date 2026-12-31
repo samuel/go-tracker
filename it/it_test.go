@@ -76,6 +76,32 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+func TestMessage(t *testing.T) {
+	for _, tt := range []struct {
+		name, message string
+		special       uint16
+		cut           int // bytes missing at the end of the file
+		want          []string
+	}{
+		{"none", "", 0, 0, nil},
+		{"empty", "\x00", specialMessage, 0, nil},
+		{"without the flag", "text\x00", 0, 0, nil},
+		{"lines", "\r  one\r\rtwo \r\r\x00rest", specialMessage, 0, []string{"", "  one", "", "two"}},
+		{"other line endings", "one\r\ntwo\nthree", specialMessage, 0, []string{"one", "two", "three"}},
+		{"characters", "\x84\x1b[1m\t\xf9", specialMessage, 0, []string{"ä [1m ∙"}},
+		{"cut off", "one\rtwo\rthree", specialMessage, 3, []string{"one", "two", "th"}},
+		{"outside the file", "text", specialMessage, 5, nil},
+	} {
+		f := newTestFile()
+		f.message, f.special = tt.message, tt.special
+		b := f.encode()
+		m := decodeBytes(t, b[:len(b)-tt.cut], 1)
+		if got := m.MessageLines(); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestDecodeSampleFormats(t *testing.T) {
 	for _, tt := range []struct {
 		name           string

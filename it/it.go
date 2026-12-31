@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"samuelks.com/dsp/pcm"
 	"samuelks.com/tracker/internal/text"
@@ -57,8 +58,9 @@ const (
 	FlagExtendedFilter = 0x1000
 )
 
-// Flags in the special field of the header, for data that follows the pointers.
+// Flags in the special field of the header, for optional data.
 const (
+	specialMessage     = 0x01
 	specialEditHistory = 0x02
 	specialMacros      = 0x08
 )
@@ -115,6 +117,8 @@ const (
 // Module is a decoded IT file.
 type Module struct {
 	Name string
+	// Message is the text that the author attached to the song, as stored. MessageLines returns it as printable text.
+	Message string
 	// Version is the tracker (high nibble) and its version, and CompatibleVersion the version of the format.
 	Version           uint16
 	CompatibleVersion uint16
@@ -327,6 +331,10 @@ func Decode(r io.Reader, oversample int) (*Module, error) {
 	for i := range m.ChannelSettings {
 		pan := b[0x40+i]
 		m.ChannelSettings[i] = Channel{Pan: limitPan(pan & 0x7F), Volume: min(b[0x80+i], maxVolume), Muted: pan&0x80 != 0}
+	}
+
+	if le.Uint16(b[0x2E:])&specialMessage != 0 {
+		m.Message = text.CString(section(b, int(le.Uint32(b[0x38:])), int(le.Uint16(b[0x36:]))))
 	}
 
 	list := section(b, headerSize, orders)
@@ -707,6 +715,20 @@ func noteFromFile(note uint8) uint8 {
 func (m *Module) Format() string { return "IT" }
 
 func (m *Module) Title() string { return text.CP437(m.Name) }
+
+// MessageLines returns the lines of the message as printable text, without empty lines at the end. It's empty if the
+// song has no message.
+func (m *Module) MessageLines() []string {
+	// Impulse Tracker ends lines with a carriage return.
+	lines := strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(m.Message), "\n")
+	for i, line := range lines {
+		lines[i] = text.CP437(line)
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
 
 func (m *Module) Channels() int { return m.ChannelCount }
 

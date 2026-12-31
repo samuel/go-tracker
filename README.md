@@ -63,7 +63,7 @@ go run ./cmd/tracker-info ~/music
 - `xm` — The FastTracker 2 (XM) decoder, for files of version 1.04, and a port of the FT2.09
   replay routine (from ft2play).
 - `it` — The Impulse Tracker (IT) decoder, and a port of the IT 2 replay routine with resonant filters
-  (from it2play).
+  (from it2play). `MessageLines` returns the message that the author attached to a song.
 
 ## Library use
 

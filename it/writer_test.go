@@ -14,6 +14,7 @@ type testFile struct {
 	samples     []testSample
 	patterns    []testPattern
 	extra       []byte // after the pointers
+	message     string // at the end
 }
 
 type testPattern struct {
@@ -80,6 +81,11 @@ func (f *testFile) encode() []byte {
 		le.PutUint16(h, uint16(len(p.data)))
 		le.PutUint16(h[2:], uint16(p.rows))
 		next(append(h, p.data...))
+	}
+	if f.message != "" {
+		le.PutUint16(b[0x36:], uint16(len(f.message)))
+		le.PutUint32(b[0x38:], uint32(len(b)))
+		b = append(b, f.message...)
 	}
 	return b
 }

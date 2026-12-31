@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/it"
 	"samuelks.com/tracker/mixer"
 )
 
@@ -36,6 +37,9 @@ func FuzzLoad(f *testing.F) {
 		}
 		m.EffectsUsed()
 		m.InstrumentNames()
+		if m, ok := m.(*it.Module); ok {
+			m.MessageLines()
+		}
 		p, err := m.NewPlayer(1000, &mixer.PlayerOptions{Interpolation: mixer.Sinc})
 		if err != nil {
 			return
