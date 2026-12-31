@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 // loopedInstrument returns a looped instrument whose sample value at each index is the index.

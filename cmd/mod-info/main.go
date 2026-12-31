@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samuel/gomod"
-	"github.com/samuel/gomod/internal/text"
+	"samuelks.com/tracker"
+	"samuelks.com/tracker/internal/text"
 )
 
 const (
@@ -120,7 +120,7 @@ func (s *scanner) scanZIPMember(name string, f *zip.File, ext string, depth int)
 }
 
 func (s *scanner) scanModule(path string, r io.ReadSeeker) error {
-	m, err := gomod.Load(r, 1)
+	m, err := tracker.Load(r, 1)
 	if err != nil {
 		return fmt.Errorf("load failed: %w", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // countSource outputs the frame number on the left and its negation on the right. It fills

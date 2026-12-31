@@ -1,6 +1,6 @@
 package mod
 
-import "github.com/samuel/gomod/mixer"
+import "samuelks.com/tracker/mixer"
 
 // ptVibratoTable is the ProTracker vibrato and tremolo sine table (half a period).
 var ptVibratoTable = [32]int{

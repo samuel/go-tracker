@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // constantInstrument returns a looped instrument with a constant value.

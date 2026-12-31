@@ -3,8 +3,8 @@ package mod
 import (
 	"math"
 
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp"
+	"samuelks.com/tracker/mixer"
 )
 
 // amigaFilter models the analog output filters of an Amiga. The "LED" filter is the same in all

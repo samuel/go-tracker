@@ -1,16 +1,16 @@
-// Package gomod loads module music (tracker) files and plays them in any supported format.
-package gomod
+// Package tracker loads module music (tracker) files and plays them in any supported format.
+package tracker
 
 import (
 	"errors"
 	"fmt"
 	"io"
 
-	"github.com/samuel/gomod/it"
-	"github.com/samuel/gomod/mixer"
-	"github.com/samuel/gomod/mod"
-	"github.com/samuel/gomod/s3m"
-	"github.com/samuel/gomod/xm"
+	"samuelks.com/tracker/it"
+	"samuelks.com/tracker/mixer"
+	"samuelks.com/tracker/mod"
+	"samuelks.com/tracker/s3m"
+	"samuelks.com/tracker/xm"
 )
 
 // Module is a decoded song in any format.
@@ -37,10 +37,10 @@ func Load(r io.ReadSeeker, oversample int) (Module, error) {
 	header := make([]byte, 0x60)
 	n, err := io.ReadFull(r, header)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, fmt.Errorf("gomod: read failed: %w", err)
+		return nil, fmt.Errorf("tracker: read failed: %w", err)
 	}
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("gomod: seek failed: %w", err)
+		return nil, fmt.Errorf("tracker: seek failed: %w", err)
 	}
 	if s3m.IsS3M(header[:n]) {
 		m, err := s3m.Decode(r, oversample)

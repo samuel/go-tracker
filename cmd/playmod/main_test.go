@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/sampleio"
+	"samuelks.com/tracker/mixer"
 )
 
-// sinePlayer is a gomod.Player that plays a sine with the given peak.
+// sinePlayer is a tracker.Player that plays a sine with the given peak.
 type sinePlayer struct {
 	peak float64
 	pos  int

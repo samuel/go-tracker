@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // testMod builds a mod with one 64-row pattern per entry in patterns, played in order.

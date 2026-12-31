@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 const openMPTDir = "../testdata/it"

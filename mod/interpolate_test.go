@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 var allInterpolations = []mixer.Interpolation{mixer.ZeroHold, mixer.Linear, mixer.Hermite, mixer.Optimal, mixer.Sinc}

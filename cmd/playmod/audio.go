@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/ebitengine/oto/v3"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 const (

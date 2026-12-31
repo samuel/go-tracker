@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/pcm"
+	"samuelks.com/tracker/mixer"
 )
 
 // ErrInvalidFormat is returned for data that isn't a MOD file.

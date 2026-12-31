@@ -3,7 +3,7 @@ package mod
 import (
 	"slices"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 const (

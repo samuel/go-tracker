@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // channelTrace records channel 0's period, volume, and rate after each tick.

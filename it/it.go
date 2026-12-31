@@ -9,9 +9,9 @@ import (
 	"io"
 	"slices"
 
-	"github.com/samuel/gomod/internal/text"
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/pcm"
+	"samuelks.com/tracker/internal/text"
+	"samuelks.com/tracker/mixer"
 )
 
 // ErrInvalidFormat is returned for data that isn't an IT file.

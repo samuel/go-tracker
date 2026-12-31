@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp"
+	"samuelks.com/tracker/mixer"
 )
 
 // Render renders p to the end of the song and returns the left and right channels. It fails

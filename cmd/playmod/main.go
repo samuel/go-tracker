@@ -10,11 +10,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/samuel/gomod"
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp"
 	"samuelks.com/dsp/pcm"
 	"samuelks.com/dsp/sampleio"
+	"samuelks.com/tracker"
+	"samuelks.com/tracker/mixer"
 )
 
 var (
@@ -104,7 +104,7 @@ func run() error {
 	//nolint:errcheck // reading only, don't care about the error
 	defer file.Close()
 
-	song, err := gomod.Load(file, *flagOversample)
+	song, err := tracker.Load(file, *flagOversample)
 	if err != nil {
 		return err
 	}
@@ -164,7 +164,7 @@ func run() error {
 }
 
 // newPlayer returns a player at the -start position.
-func newPlayer(song gomod.Module, opts *mixer.PlayerOptions) (gomod.Player, error) {
+func newPlayer(song tracker.Module, opts *mixer.PlayerOptions) (tracker.Player, error) {
 	player, err := song.NewPlayer(*flagRate, opts)
 	if err != nil {
 		return nil, err
@@ -178,7 +178,7 @@ func newPlayer(song gomod.Module, opts *mixer.PlayerOptions) (gomod.Player, erro
 }
 
 // normalizeGain plays the song to the end and returns the gain that brings its peak to full scale.
-func normalizeGain(ctx context.Context, player gomod.Player) (float32, error) {
+func normalizeGain(ctx context.Context, player tracker.Player) (float32, error) {
 	var peak float32
 	err := render(ctx, player, func(samples [][]float32) error {
 		for _, s := range samples {
@@ -196,7 +196,7 @@ func normalizeGain(ctx context.Context, player gomod.Player) (float32, error) {
 
 // writeWAV renders the song to a 16-bit stereo WAV file, with gain applied. If ctx is done before
 // the song ends, the file is valid and has the audio up to that point.
-func writeWAV(ctx context.Context, player gomod.Player, path string, rate int, gain float32) error {
+func writeWAV(ctx context.Context, player tracker.Player, path string, rate int, gain float32) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("failed to create file '%s': %w", path, err)
@@ -208,7 +208,7 @@ func writeWAV(ctx context.Context, player gomod.Player, path string, rate int, g
 	return err
 }
 
-func renderWAV(ctx context.Context, player gomod.Player, f *os.File, rate int, gain float32) error {
+func renderWAV(ctx context.Context, player tracker.Player, f *os.File, rate int, gain float32) error {
 	w, err := sampleio.NewWriter(f, sampleio.Layout{
 		Format:   pcm.I16LE,
 		Rate:     float64(rate),
@@ -232,7 +232,7 @@ func renderWAV(ctx context.Context, player gomod.Player, f *os.File, rate int, g
 
 // render plays the song to the end and calls fn with each block of samples. It returns
 // errInterrupted if ctx is done first.
-func render(ctx context.Context, player gomod.Player, fn func(samples [][]float32) error) error {
+func render(ctx context.Context, player tracker.Player, fn func(samples [][]float32) error) error {
 	buf := [][]float32{
 		make([]float32, renderFrames),
 		make([]float32, renderFrames),
@@ -256,7 +256,7 @@ func render(ctx context.Context, player gomod.Player, fn func(samples [][]float3
 }
 
 // play streams the song to the default audio device until it ends or ctx is done.
-func play(ctx context.Context, player gomod.Player) error {
+func play(ctx context.Context, player tracker.Player) error {
 	engine := NewEngine(player)
 	if err := engine.Start(); err != nil {
 		return err

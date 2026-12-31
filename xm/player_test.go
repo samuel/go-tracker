@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 const testRate = 48000

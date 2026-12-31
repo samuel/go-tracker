@@ -1,4 +1,4 @@
-# gomod
+# go-tracker
 
 A player for module music (tracker) files, written in Go. It plays MOD files (ProTracker and
 compatible variants), Scream Tracker 3 (S3M), FastTracker 2 (XM), and Impulse Tracker 2 (IT) files
@@ -52,7 +52,7 @@ go run ./cmd/mod-info ~/music
 
 ## Packages
 
-- `gomod` (root) — `Load` detects the format and returns a `Module`, whose `NewPlayer` returns
+- `tracker` (root) — `Load` detects the format and returns a `Module`, whose `NewPlayer` returns
   a `Player`.
 - `mixer` — Format-independent playback: voices, interpolation, oversampling, the tick clock,
   panning, and soft clipping.
@@ -69,7 +69,7 @@ go run ./cmd/mod-info ~/music
 ```go
 f, err := os.Open("song.mod")
 // ...
-m, err := gomod.Load(f, 1)
+m, err := tracker.Load(f, 1)
 // ...
 p, err := m.NewPlayer(48000, &mixer.PlayerOptions{Interpolation: mixer.Sinc})
 // ...

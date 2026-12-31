@@ -1,4 +1,4 @@
-package gomod
+package tracker
 
 import (
 	"bytes"
@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 // FuzzLoad checks that any input decodes or returns an error, and that decoded songs play.

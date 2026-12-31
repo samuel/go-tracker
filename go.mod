@@ -1,4 +1,4 @@
-module github.com/samuel/gomod
+module samuelks.com/tracker
 
 go 1.27.0
 

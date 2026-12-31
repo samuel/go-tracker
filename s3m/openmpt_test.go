@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 // Tests using the OpenMPT S3M test cases in testdata/s3m. See testdata/s3m/README.md.

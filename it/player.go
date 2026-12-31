@@ -7,7 +7,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // The replayer is a port of it2play (Copyright (c) 2022-2025 Olav Sørensen, BSD 3-Clause License), a C port

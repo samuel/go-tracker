@@ -1,4 +1,4 @@
-package gomod
+package tracker
 
 import (
 	"bytes"
@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/samuel/gomod/mixer"
-	"github.com/samuel/gomod/xm"
+	"samuelks.com/tracker/mixer"
+	"samuelks.com/tracker/xm"
 )
 
 func TestLoad(t *testing.T) {

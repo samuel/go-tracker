@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/samuel/gomod/internal/text"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/text"
+	"samuelks.com/tracker/mixer"
 )
 
 // Format returns "MOD" followed by the format tag, such as "MOD M.K.". Soundtracker files have

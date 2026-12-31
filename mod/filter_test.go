@@ -4,8 +4,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 // filterGain returns the gain of the filter in dB for a sine.

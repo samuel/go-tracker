@@ -3,7 +3,7 @@ package it
 import (
 	"encoding/binary"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // blockSize is the size in bytes of the data in a compressed block.

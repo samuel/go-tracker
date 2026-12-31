@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samuel/gomod/internal/rendertest"
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/internal/rendertest"
+	"samuelks.com/tracker/mixer"
 )
 
 // Tests using the OpenMPT MOD test cases in testdata/mod. See testdata/mod/README.md.

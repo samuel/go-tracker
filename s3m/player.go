@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/samuel/gomod/mixer"
+	"samuelks.com/tracker/mixer"
 )
 
 // The replayer is a port of st3play (Copyright (c) 2021-2025 Olav Sørensen, BSD 3-Clause

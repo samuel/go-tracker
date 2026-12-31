@@ -8,9 +8,9 @@ import (
 	"io"
 	"slices"
 
-	"github.com/samuel/gomod/internal/text"
-	"github.com/samuel/gomod/mixer"
 	"samuelks.com/dsp/pcm"
+	"samuelks.com/tracker/internal/text"
+	"samuelks.com/tracker/mixer"
 )
 
 var ErrInvalidFormat = errors.New("s3m: invalid format")
